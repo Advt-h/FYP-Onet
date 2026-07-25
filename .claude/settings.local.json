@@ -1,7 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "PowerShell(Get-ChildItem -Path \"c:\\\\Users\\\\dev\\\\Projects\\\\career-growth-system\\\\backend\\\\app\" -Recurse -Force | ForEach-Object { $_.FullName.Replace\\(\"c:\\\\Users\\\\dev\\\\Projects\\\\career-growth-system\\\\\", \"\"\\) })"
-    ]
-  }
-}
