@@ -1,0 +1,214 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.core.security import get_current_user
+from app.db.database import get_db
+from app.models.models import (
+    RecommendationHistory,
+    User,
+    UserProfile,
+    UserProfileMemory,
+    UserProject,
+    UserSkill,
+)
+from app.schemas.schemas import (
+    ProfileCreate,
+    ProfileResponse,
+    ProjectCreate,
+    ProjectResponse,
+    SkillCreate,
+    SkillResponse,
+)
+
+
+router = APIRouter(prefix="/profile", tags=["profile"])
+
+
+def add_memory(
+    db: Session,
+    user_id: int,
+    memory_type: str,
+    content: str,
+    source: str = "user",
+    metadata_json: dict | None = None,
+) -> UserProfileMemory:
+    memory = UserProfileMemory(
+        user_id=user_id,
+        memory_type=memory_type,
+        content=content,
+        source=source,
+        metadata_json=metadata_json,
+    )
+    db.add(memory)
+    return memory
+
+
+@router.post("", response_model=ProfileResponse)
+def create_or_update_profile(
+    profile_in: ProfileCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    profile = (
+        db.query(UserProfile)
+        .filter(UserProfile.user_id == current_user.id)
+        .first()
+    )
+
+    if profile:
+        for field, value in profile_in.model_dump().items():
+            setattr(profile, field, value)
+    else:
+        profile = UserProfile(user_id=current_user.id, **profile_in.model_dump())
+        db.add(profile)
+
+    add_memory(
+        db=db,
+        user_id=current_user.id,
+        memory_type="profile_update",
+        content=f"Profile updated for {profile_in.name}",
+        metadata_json=profile_in.model_dump(),
+    )
+    db.commit()
+    db.refresh(profile)
+
+    return profile
+
+
+@router.get("/me", response_model=ProfileResponse)
+def get_my_profile(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    profile = (
+        db.query(UserProfile)
+        .filter(UserProfile.user_id == current_user.id)
+        .first()
+    )
+    if not profile:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Profile not found",
+        )
+
+    return profile
+
+
+@router.post("/skills", response_model=list[SkillResponse])
+def add_skills(
+    skills_in: SkillCreate | list[SkillCreate],
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    skill_items = skills_in if isinstance(skills_in, list) else [skills_in]
+    skills = []
+    
+    # Get existing skills (case-insensitive)
+    existing_skills = {
+        skill.skill_name.lower()
+        for skill in db.query(UserSkill).filter(UserSkill.user_id == current_user.id).all()
+    }
+
+    for skill_in in skill_items:
+        skill_name_lower = skill_in.skill_name.lower()
+        
+        # Skip if skill already exists
+        if skill_name_lower in existing_skills:
+            continue
+            
+        skill = UserSkill(user_id=current_user.id, **skill_in.model_dump())
+        db.add(skill)
+        skills.append(skill)
+        existing_skills.add(skill_name_lower)
+
+        add_memory(
+            db=db,
+            user_id=current_user.id,
+            memory_type="skill",
+            content=f"Skill added: {skill_in.skill_name}",
+            metadata_json=skill_in.model_dump(),
+        )
+
+    db.commit()
+    for skill in skills:
+        db.refresh(skill)
+
+    return skills
+
+
+@router.get("/skills", response_model=list[SkillResponse])
+def get_skills(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    all_skills = (
+        db.query(UserSkill)
+        .filter(UserSkill.user_id == current_user.id)
+        .order_by(UserSkill.created_at.desc())
+        .all()
+    )
+    
+    # Deduplicate by skill_name (case-insensitive), keeping the most recent
+    seen = {}
+    for skill in all_skills:
+        skill_key = skill.skill_name.lower()
+        if skill_key not in seen:
+            seen[skill_key] = skill
+    
+    return list(seen.values())
+
+
+@router.post("/projects", response_model=ProjectResponse)
+def add_project(
+    project_in: ProjectCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    project = UserProject(user_id=current_user.id, **project_in.model_dump())
+    db.add(project)
+    add_memory(
+        db=db,
+        user_id=current_user.id,
+        memory_type="project",
+        content=f"Project added: {project_in.project_title}",
+        metadata_json=project_in.model_dump(),
+    )
+    db.commit()
+    db.refresh(project)
+
+    return project
+
+
+@router.get("/projects", response_model=list[ProjectResponse])
+def get_projects(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return (
+        db.query(UserProject)
+        .filter(UserProject.user_id == current_user.id)
+        .order_by(UserProject.created_at.desc())
+        .all()
+    )
+
+
+@router.delete("/reset")
+def reset_profile_data(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    db.query(UserProfile).filter(UserProfile.user_id == current_user.id).delete(
+        synchronize_session=False
+    )
+    db.query(UserSkill).filter(UserSkill.user_id == current_user.id).delete(
+        synchronize_session=False
+    )
+    db.query(RecommendationHistory).filter(
+        RecommendationHistory.user_id == current_user.id
+    ).delete(synchronize_session=False)
+    db.query(UserProfileMemory).filter(
+        UserProfileMemory.user_id == current_user.id
+    ).delete(synchronize_session=False)
+    db.commit()
+
+    return {"message": "User profile data reset successfully"}
