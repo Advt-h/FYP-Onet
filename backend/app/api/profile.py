@@ -19,6 +19,7 @@ from app.schemas.schemas import (
     SkillCreate,
     SkillResponse,
 )
+from app.services.user_metadata_service import save_profile_fields
 
 
 router = APIRouter(prefix="/profile", tags=["profile"])
@@ -71,6 +72,17 @@ def create_or_update_profile(
     )
     db.commit()
     db.refresh(profile)
+
+    save_profile_fields(
+        db=db,
+        user_id=current_user.id,
+        name=profile_in.name,
+        education=profile_in.education,
+        experience_years=profile_in.experience_years,
+        career_goal=profile_in.career_goal,
+        preferred_roles=", ".join(profile_in.preferred_roles),
+        preferred_location=profile_in.preferred_location,
+    )
 
     return profile
 

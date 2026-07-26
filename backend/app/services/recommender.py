@@ -1,12 +1,15 @@
 import csv
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import requests
 from sqlalchemy.orm import Session
 
+from app.embeddings.skill_cache import get_skill_embedding
 from app.ml.inference import predict_roles_from_skills
 from app.models.models import (
     RecommendationHistory,
@@ -14,11 +17,24 @@ from app.models.models import (
     UserProfileMemory,
     UserSkill,
 )
+from app.ott.sinkhorn import build_importance_weighted_cost, compute_skill_gaps, sinkhorn_unbalanced
+from app.taxonomy.onet_loader import (
+    get_all_skill_vocabulary,
+    get_importance_weights_for_skills,
+    get_occupation_skill_vocabulary,
+    get_occupation_title,
+    get_occupations_by_soc_prefix,
+    get_priority_skill_vocabulary,
+)
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
-ROLES_DATASET_PATH = BASE_DIR / "data" / "processed" / "roles_skills_train.csv"
-TECHNICAL_SKILLS_PATH = BASE_DIR / "data" / "processed" / "technical_skills.csv"
+# Hand-seeded certifications per O*NET occupation — O*NET itself has no
+# certification data, so this is a small standalone mapping, not derived
+# from any O*NET source file.
+ONET_CERTIFICATIONS_PATH = BASE_DIR / "data" / "processed" / "onet_certifications.csv"
+
+ONET_ROLE_SOC_PREFIX = "15-"  # Computer and Mathematical Occupations family
 
 GENERIC_WORDS = {
     "and",
@@ -38,38 +54,6 @@ GENERIC_WORDS = {
     "engineering",
 }
 
-CATEGORY_RULES = [
-    ("Backend Developer", ["backend", "django", "flask", "fastapi", "api developer", "python developer"]),
-    ("Frontend Developer", ["frontend", "react", "angular", "vue", "javascript"]),
-    ("Full Stack Developer", ["full stack", "fullstack", "mern", "mean"]),
-    ("Data Analyst", ["data analyst", "tableau", "power bi", "reporting analyst"]),
-    ("Data Scientist", ["data scientist", "statistical modeling"]),
-    ("ML Engineer", ["machine learning", "ml engineer", "ai engineer", "deep learning"]),
-    ("DevOps Engineer", ["devops", "ci/cd", "docker", "kubernetes", "sre"]),
-    ("Cloud Engineer", ["cloud", "aws", "azure", "gcp"]),
-    ("Cybersecurity Analyst", ["security", "cybersecurity", "penetration", "soc"]),
-    ("Database Administrator", ["database administrator", "dba", "sql administrator"]),
-]
-DEFAULT_CATEGORY = "Software Engineer"
-
-ROLE_ALLOWED_DOMAINS = {
-    "Backend Developer": {"backend"},
-    "Frontend Developer": {"frontend"},
-    "Full Stack Developer": {"backend", "frontend"},
-    "Data Analyst": {"data"},
-    "Data Scientist": {"data", "ml"},
-    "ML Engineer": {"ml", "data"},
-    "DevOps Engineer": {"devops", "cloud"},
-    "Cloud Engineer": {"cloud", "devops"},
-    "Cybersecurity Analyst": {"security"},
-    "Database Administrator": {"database"},
-    "Software Engineer": {"backend", "frontend"},
-}
-
-SKILL_DOMAIN_ALIASES = {
-    "cybersecurity": "security",
-}
-
 
 def normalize_text(value: Any) -> str:
     return str(value or "").strip()
@@ -86,133 +70,96 @@ def normalize_skill(value: Any) -> str:
     return text.strip()
 
 
-def normalize_domain(value: Any) -> str:
-    return normalize_text(value).lower()
-
-
-def split_skills(value: Any) -> list[str]:
-    text = normalize_text(value)
-    if not text:
-        return []
-
-    normalized = text.replace(";", ",").replace("|", ",").replace("\n", ",")
-    if "," in normalized:
-        return [skill.strip() for skill in normalized.split(",") if skill.strip()]
-
-    return list(dict.fromkeys(skill.strip() for skill in normalized.split() if skill.strip()))
-
-
 @lru_cache
 def load_allowed_skills() -> set[str]:
-    df = pd.read_csv(
-        TECHNICAL_SKILLS_PATH,
-        encoding="utf-8-sig",
-        encoding_errors="replace",
-    ).fillna("")
-    if "skill" not in df.columns:
-        raise ValueError("Technical skills dataset must contain a skill column")
-
     return {
         skill
-        for skill in df["skill"].apply(normalize_skill)
+        for skill in (normalize_skill(name) for name in get_all_skill_vocabulary())
         if skill
     }
 
 
 @lru_cache
-def load_skill_domains() -> dict[str, str]:
-    df = pd.read_csv(
-        TECHNICAL_SKILLS_PATH,
-        encoding="utf-8-sig",
-        encoding_errors="replace",
-    ).fillna("")
-    if "skill" not in df.columns:
-        raise ValueError("Technical skills dataset must contain a skill column")
-
-    domain_column = "domain" if "domain" in df.columns else "category"
-    if domain_column not in df.columns:
-        raise ValueError("Technical skills dataset must contain a domain or category column")
-
-    skill_domains = {}
-    for _, row in df.iterrows():
-        skill = normalize_skill(row["skill"])
-        domain = normalize_domain(row[domain_column])
-        domain = SKILL_DOMAIN_ALIASES.get(domain, domain)
-
-        if skill and domain:
-            skill_domains[skill] = domain
-
-    return skill_domains
+def load_role_catalog() -> dict[str, str]:
+    soc_codes = get_occupations_by_soc_prefix(ONET_ROLE_SOC_PREFIX)
+    return {get_occupation_title(soc_code): soc_code for soc_code in soc_codes}
 
 
-def extract_allowed_skills_from_text(value: Any) -> list[str]:
-    allowed_skills = load_allowed_skills()
-    normalized_text = normalize_skill(value)
-    normalized_tokens = set(normalized_text.split())
-    filtered_skills = []
+def resolve_soc_code(role: str) -> str | None:
+    role_catalog = load_role_catalog()
+    if role in role_catalog:
+        return role_catalog[role]
 
-    for skill in sorted(allowed_skills):
-        if " " in skill:
-            if skill in normalized_text:
-                filtered_skills.append(skill)
-        elif skill in normalized_tokens:
-            filtered_skills.append(skill)
+    role_lower = role.lower()
+    for title, soc_code in role_catalog.items():
+        if role_lower in title.lower() or title.lower() in role_lower:
+            return soc_code
 
-    return filtered_skills
-
-
-def categorize_role(role: str) -> str:
-    role_text = role.lower()
-    for category, keywords in CATEGORY_RULES:
-        if any(keyword in role_text for keyword in keywords):
-            return category
-    return DEFAULT_CATEGORY
+    return None
 
 
 @lru_cache
-def load_roles_dataset() -> pd.DataFrame:
+def _priority_skill_set() -> frozenset[str]:
+    return frozenset(get_priority_skill_vocabulary())
+
+
+def get_required_skills_for_role(role: str) -> list[str]:
+    soc_code = resolve_soc_code(role)
+    if soc_code is None:
+        return []
+
+    occupation_skills = get_occupation_skill_vocabulary(soc_code)
+    priority_subset = [skill for skill in occupation_skills if skill in _priority_skill_set()]
+
+    return priority_subset if priority_subset else occupation_skills
+
+
+def get_specific_roles_for_category(
+    role: str,
+    user_skill_names: list[str],
+) -> list[str]:
+    soc_code = resolve_soc_code(role)
+    if soc_code is None:
+        return []
+
+    sibling_group = soc_code[:4]  # O*NET SOC minor group, e.g. "15-1"
+    user_skills = {
+        normalize_skill(skill)
+        for skill in user_skill_names
+        if normalize_skill(skill)
+    }
+
+    ranked_roles = []
+    for title, sibling_soc in load_role_catalog().items():
+        if sibling_soc == soc_code or not sibling_soc.startswith(sibling_group):
+            continue
+
+        role_skills = {
+            normalize_skill(skill)
+            for skill in get_occupation_skill_vocabulary(sibling_soc)
+            if normalize_skill(skill)
+        }
+        match_score = len(role_skills & user_skills) / len(role_skills) if role_skills else 0.0
+        ranked_roles.append((title, match_score))
+
+    ranked_roles.sort(key=lambda item: item[1], reverse=True)
+    return [title for title, _ in ranked_roles[:3]]
+
+
+@lru_cache
+def load_certifications_dataset() -> pd.DataFrame:
     df = pd.read_csv(
-        ROLES_DATASET_PATH,
-        sep=None,
-        engine="python",
+        ONET_CERTIFICATIONS_PATH,
         encoding="utf-8-sig",
         encoding_errors="replace",
     ).fillna("")
-    df = df.rename(
-        columns={
-            "Job Title": "role",
-            "Job Description": "description",
-            "Skills": "skills",
-            "Certifications": "certifications",
-        }
-    )
 
-    required_columns = {"role", "skills", "role_category"}
+    required_columns = {"soc_code", "occupation_title", "certification_name"}
     missing_columns = required_columns - set(df.columns)
     if missing_columns:
         missing = ", ".join(sorted(missing_columns))
-        raise ValueError(f"Roles dataset is missing required columns: {missing}")
+        raise ValueError(f"Certifications dataset is missing required columns: {missing}")
 
-    skill_columns = [
-        column
-        for column in df.columns
-        if column not in {"role", "description", "certifications", "role_category"}
-        and not column.startswith("Unnamed:")
-    ]
-    if "skills" not in skill_columns:
-        skill_columns.append("skills")
-
-    df["required_skills"] = df.apply(
-        lambda row: sorted(
-            {
-                skill
-                for column in skill_columns
-                for skill in extract_allowed_skills_from_text(row[column])
-            },
-            key=str.lower,
-        ),
-        axis=1,
-    )
     return df
 
 
@@ -262,133 +209,42 @@ def map_items_for_skills(path: Path, missing_skills: list[str]) -> list[dict[str
     return matches
 
 
-def get_required_skills_for_role(role: str) -> list[str]:
-    df = load_roles_dataset()
-    role_rows = df[df["role_category"].str.lower() == role.lower()]
-
-    if role_rows.empty:
-        role_rows = df[df["role"].str.lower().str.contains(role.lower(), regex=False)]
-
-    skills = {
-        skill
-        for required_skills in role_rows["required_skills"]
-        for skill in required_skills
-    }
-    return sorted(skills, key=str.lower)
-
-
-def get_specific_roles_for_category(
-    role_category: str,
-    user_skill_names: list[str],
-) -> list[str]:
-    df = load_roles_dataset()
-    role_rows = df[df["role_category"].str.lower() == role_category.lower()]
-
-    if role_rows.empty:
-        role_rows = df[df["role"].str.lower().str.contains(role_category.lower(), regex=False)]
-
-    user_skills = {
-        normalize_skill(skill)
-        for skill in user_skill_names
-        if normalize_skill(skill)
-    }
-    ranked_roles = []
-    seen = set()
-
-    for _, row in role_rows.iterrows():
-        role = row["role"]
-        role_name = normalize_text(role)
-        normalized = role_name.lower()
-        if not role_name or normalized in seen:
-            continue
-
-        seen.add(normalized)
-        role_skills = [
-            normalize_skill(skill)
-            for skill in row["required_skills"]
-            if normalize_skill(skill)
-        ]
-        role_skill_set = set(role_skills)
-        matched_skills = sorted(role_skill_set & user_skills)
-        missing_skills = sorted(role_skill_set - user_skills)
-        match_score = (
-            len(matched_skills) / len(role_skill_set)
-            if role_skill_set
-            else 0.0
-        )
-
-        ranked_roles.append(
-            {
-                "role": role_name,
-                "match_score": match_score,
-                "matched_skill_count": len(matched_skills),
-                "missing_skill_count": len(missing_skills),
-            }
-        )
-
-    ranked_roles.sort(
-        key=lambda item: (
-            item["match_score"],
-            item["matched_skill_count"],
-            -item["missing_skill_count"],
-        ),
-        reverse=True,
-    )
-
-    return [item["role"] for item in ranked_roles[:3]]
-
-
 def get_certifications_for_role(role: str) -> list[str]:
-    df = load_roles_dataset()
-    role_rows = df[df["role_category"].str.lower() == role.lower()]
-
-    if role_rows.empty:
-        role_rows = df[df["role"].str.lower().str.contains(role.lower(), regex=False)]
-
-    if "certifications" not in role_rows.columns:
-        return []
+    df = load_certifications_dataset()
+    role_rows = df[df["occupation_title"].str.lower() == role.lower()]
 
     certifications = []
     seen = set()
-    for value in role_rows["certifications"]:
-        for certification in split_skills(value):
-            normalized = certification.lower()
-            if normalized in seen:
-                continue
-            seen.add(normalized)
-            certifications.append(certification)
-            if len(certifications) >= 5:
-                return certifications
+    for value in role_rows["certification_name"]:
+        normalized = value.strip().lower()
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        certifications.append(value.strip())
+        if len(certifications) >= 5:
+            break
 
     return certifications
 
 
-def calculate_match_score(user_skills: set[str], required_skills: list[str]) -> float:
-    if not required_skills:
-        return 0.0
-
+def calculate_match_score(user_skills: set[str], required_skills: list[str]) -> dict[str, float]:
     required = {normalize_skill(skill) for skill in required_skills}
     matched = required & user_skills
-    return round(len(matched) / len(required), 4)
 
+    matched_count = len(matched)
+    required_count = len(required)
 
-def get_allowed_domains_for_role(role: str) -> set[str]:
-    role_category = categorize_role(role)
-    return ROLE_ALLOWED_DOMAINS.get(role_category, ROLE_ALLOWED_DOMAINS[DEFAULT_CATEGORY])
+    precision = matched_count / len(user_skills) if user_skills else 0
+    recall = matched_count / required_count if required_count else 0
+    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0
 
-
-def filter_missing_skills_by_domain(
-    role: str,
-    missing_skills: list[str],
-) -> list[str]:
-    allowed_domains = get_allowed_domains_for_role(role)
-    skill_domains = load_skill_domains()
-
-    return [
-        skill
-        for skill in missing_skills
-        if skill_domains.get(normalize_skill(skill)) in allowed_domains
-    ]
+    return {
+        "match_score": round(f1, 4),
+        "matched_count": matched_count,
+        "required_count": required_count,
+        "precision": round(precision, 4),
+        "recall": round(recall, 4),
+    }
 
 
 def get_user_skill_names(db: Session, user: User) -> list[str]:
@@ -419,10 +275,10 @@ def generate_career_readiness_report(
         # Ollama not available, return fallback immediately
         return fallback_report
 
-    prompt = f"""Write a 3-4 sentence personalized career readiness report in second person for a {role} role. 
-Your readiness level is {readiness_percent}%. 
-Your matched skills include: {top_user_skills}. 
-The missing skills you need are: {top_missing_skills}. 
+    prompt = f"""Write a 3-4 sentence personalized career readiness report in second person for a {role} role.
+Your readiness level is {readiness_percent}%.
+Your matched skills include: {top_user_skills}.
+The missing skills you need are: {top_missing_skills}.
 End with one actionable next step. Do not use bullet points."""
 
     try:
@@ -456,16 +312,15 @@ def build_recommendation(
         for skill in required_skills
         if normalize_skill(skill) in load_allowed_skills()
     ]
-    raw_missing_skills = [
+    missing_skills = [
         skill
         for skill in filtered_role_skills
         if normalize_skill(skill) not in normalized_user_skills
     ]
-    missing_skills = filter_missing_skills_by_domain(role, raw_missing_skills)
-    matched_skill_count = len(filtered_role_skills) - len(raw_missing_skills)
-    match_score = calculate_match_score(normalized_user_skills, filtered_role_skills)
+    score_result = calculate_match_score(normalized_user_skills, filtered_role_skills)
+    match_score = score_result["match_score"]
     print(f"filtered_role_skill_count={len(filtered_role_skills)}")
-    print(f"matched_skill_count={matched_skill_count}")
+    print(f"matched_skill_count={score_result['matched_count']}")
     print(f"final_match_score={match_score}")
     # TODO: integrate Coursera dataset for course recommendations
     recommended_courses = []
@@ -531,40 +386,27 @@ def generate_custom_role_recommendation(
 
 def generate_recommendations(db: Session, user: User) -> list[dict[str, Any]]:
     user_skill_names = get_user_skill_names(db, user)
+    normalized_user_skills = {
+        normalize_skill(skill)
+        for skill in user_skill_names
+        if normalize_skill(skill)
+    }
 
-    all_roles = [
-        "Backend Developer",
-        "Frontend Developer",
-        "Full Stack Developer",
-        "Data Analyst",
-        "Data Scientist",
-        "ML Engineer",
-        "DevOps Engineer",
-        "Cloud Engineer",
-        "Cybersecurity Analyst",
-        "Database Administrator",
-        "Software Engineer",
-    ]
+    all_roles = list(load_role_catalog().keys())
 
     # Step 1 — score all roles without Mistral (fast)
     scored = []
     for role in all_roles:
-        normalized_user_skills = {
-            normalize_skill(skill)
-            for skill in user_skill_names
-            if normalize_skill(skill)
-        }
         required_skills = get_required_skills_for_role(role)
         filtered_role_skills = [
             skill for skill in required_skills
             if normalize_skill(skill) in load_allowed_skills()
         ]
-        raw_missing = [
+        missing_skills = [
             skill for skill in filtered_role_skills
             if normalize_skill(skill) not in normalized_user_skills
         ]
-        missing_skills = filter_missing_skills_by_domain(role, raw_missing)
-        match_score = calculate_match_score(normalized_user_skills, filtered_role_skills)
+        match_score = calculate_match_score(normalized_user_skills, filtered_role_skills)["match_score"]
         scored.append((role, match_score, missing_skills))
 
     # Step 2 — pick top 3 by match score
@@ -590,3 +432,150 @@ def generate_recommendations(db: Session, user: User) -> list[dict[str, Any]]:
     db.commit()
 
     return recommendations
+
+
+# --- OTT (optimal-transport-based) evaluation path ---
+# Additive alongside the F1-based pipeline above (calculate_match_score,
+# build_recommendation, generate_recommendations) — not wired into it,
+# and not a replacement. See backend/app/ott/sinkhorn.py and
+# backend/app/ott/test_sinkhorn_standalone.py for the validated standalone
+# algorithm this reuses.
+
+
+def _cosine_distance_matrix(source_embeddings: np.ndarray, target_embeddings: np.ndarray) -> np.ndarray:
+    source_norms = np.linalg.norm(source_embeddings, axis=1, keepdims=True)
+    target_norms = np.linalg.norm(target_embeddings, axis=1, keepdims=True)
+    similarity = (source_embeddings @ target_embeddings.T) / (source_norms @ target_norms.T)
+    return 1 - similarity
+
+
+_TIMING_STAGE_LABELS = {
+    "skills_lookup": "Required skills + importance weights (O*NET lookup)",
+    "embeddings": "Embedding lookups + cost matrix construction",
+    "sinkhorn": "sinkhorn_unbalanced()",
+    "gaps_and_score": "compute_skill_gaps() + score aggregation",
+}
+
+
+def _evaluate_role_ott(
+    role: str,
+    soc_code: str,
+    user_skill_names: list[str],
+    reg: float,
+    tau: float,
+    num_iters: int = 100,
+    timing_accumulator: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    def record_stage(stage: str, elapsed: float) -> None:
+        if timing_accumulator is not None:
+            timing_accumulator[stage] = timing_accumulator.get(stage, 0.0) + elapsed
+
+    stage_start = time.perf_counter()
+    required_skills = get_required_skills_for_role(role)
+    importance_weights = (
+        get_importance_weights_for_skills(soc_code, required_skills) if required_skills else None
+    )
+    record_stage("skills_lookup", time.perf_counter() - stage_start)
+
+    if not required_skills:
+        return {
+            "role": role,
+            "readiness_score": 0.0,
+            "uncapped_avg_fulfillment": 0.0,
+            "skill_gaps": [],
+            "transport_diagnostics": {"iterations_run": 0, "converged": True},
+        }
+
+    stage_start = time.perf_counter()
+    user_embeddings = np.array([get_skill_embedding(skill) for skill in user_skill_names])
+    required_embeddings = np.array([get_skill_embedding(skill) for skill in required_skills])
+    distances = _cosine_distance_matrix(user_embeddings, required_embeddings)
+    cost_matrix = build_importance_weighted_cost(distances, importance_weights)
+    record_stage("embeddings", time.perf_counter() - stage_start)
+
+    n_user = len(user_skill_names)
+    n_required = len(required_skills)
+    source_weights = np.full(n_user, 1 / n_user)
+    target_weights = np.full(n_required, 1 / n_required)
+
+    stage_start = time.perf_counter()
+    transport_plan, diagnostics = sinkhorn_unbalanced(
+        cost_matrix, source_weights, target_weights, reg=reg, tau=tau, num_iters=num_iters, return_diagnostics=True
+    )
+    record_stage("sinkhorn", time.perf_counter() - stage_start)
+
+    stage_start = time.perf_counter()
+    skill_gaps = compute_skill_gaps(transport_plan, target_weights, required_skills)
+    gap_by_skill = {entry["skill"]: entry for entry in skill_gaps}
+
+    weight_sum = float(np.sum(importance_weights))
+    if weight_sum > 0:
+        capped_weighted_fulfillment = sum(
+            weight * min(1.0, gap_by_skill[skill]["fulfillment_ratio"])
+            for weight, skill in zip(importance_weights, required_skills)
+        )
+        uncapped_weighted_fulfillment = sum(
+            weight * gap_by_skill[skill]["fulfillment_ratio"]
+            for weight, skill in zip(importance_weights, required_skills)
+        )
+        readiness_score = capped_weighted_fulfillment / weight_sum
+        uncapped_avg_fulfillment = uncapped_weighted_fulfillment / weight_sum
+    else:
+        readiness_score = 0.0
+        uncapped_avg_fulfillment = 0.0
+    readiness_score = float(np.clip(readiness_score, 0.0, 1.0))
+    record_stage("gaps_and_score", time.perf_counter() - stage_start)
+
+    return {
+        "role": role,
+        "readiness_score": readiness_score,
+        "uncapped_avg_fulfillment": float(uncapped_avg_fulfillment),
+        "skill_gaps": skill_gaps,
+        "transport_diagnostics": diagnostics,
+    }
+
+
+def evaluate_roles_ott(
+    user_skill_names: list[str],
+    target_role: str | None = None,
+    # reg=0.02 chosen over 0.1/0.05 after sensitivity sweep: reg=0.1 produced
+    # near-flat readiness scores (0.0076 spread across 36 occupations) due to
+    # over-diffuse transport; reg=0.02 restores meaningful spread (0.0186) with
+    # clean convergence at num_iters=1000 (verified up to 2000 iters, worst-case
+    # occupation converged at iteration 501).
+    reg: float = 0.02,
+    tau: float = 1.0,
+    num_iters: int = 1000,
+    verbose_timing: bool = False,
+) -> list[dict]:
+    if target_role is not None:
+        soc_code = resolve_soc_code(target_role)
+        if soc_code is None:
+            return []
+        roles_to_evaluate = [(target_role, soc_code)]
+    else:
+        roles_to_evaluate = list(load_role_catalog().items())
+
+    timing_accumulator: dict[str, float] | None = {} if verbose_timing else None
+
+    results = [
+        _evaluate_role_ott(role, soc_code, user_skill_names, reg, tau, num_iters, timing_accumulator)
+        for role, soc_code in roles_to_evaluate
+    ]
+    results.sort(key=lambda entry: entry["readiness_score"], reverse=True)
+
+    if verbose_timing and timing_accumulator:
+        total = sum(timing_accumulator.values())
+        print("=" * 70)
+        print("evaluate_roles_ott() STAGE TIMING BREAKDOWN")
+        print("=" * 70)
+        for stage, label in _TIMING_STAGE_LABELS.items():
+            elapsed = timing_accumulator.get(stage, 0.0)
+            pct = (elapsed / total * 100) if total > 0 else 0.0
+            print(f"  {label:<55} {elapsed:8.3f}s  ({pct:5.1f}%)")
+        print(f"  {'TOTAL':<55} {total:8.3f}s")
+        dominant_stage = max(timing_accumulator, key=timing_accumulator.get)
+        dominant_pct = timing_accumulator[dominant_stage] / total * 100 if total > 0 else 0.0
+        print(f"\n  Dominant stage: {_TIMING_STAGE_LABELS[dominant_stage]} ({dominant_pct:.1f}% of total)\n")
+
+    return results

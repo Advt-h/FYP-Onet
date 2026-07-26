@@ -31,6 +31,12 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    user_metadata = relationship(
+        "UserMetadata",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
 
 
 class UserProfile(Base):
@@ -109,3 +115,40 @@ class UserProfileMemory(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     user = relationship("User", back_populates="profile_memories")
+
+
+class UserMetadata(Base):
+    __tablename__ = "user_metadata"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True, index=True)
+
+    # Profile & Resume Setup form fields
+    name = Column(String, nullable=True)
+    education = Column(String, nullable=True)
+    experience_years = Column(Float, nullable=True)
+    career_goal = Column(Text, nullable=True)
+    preferred_roles = Column(String, nullable=True)
+    preferred_location = Column(String, nullable=True)
+
+    # Resume/skills cache
+    resume_hash = Column(String, nullable=True)
+    extracted_skills = Column(JSON, nullable=True)
+    skills_extracted_at = Column(DateTime(timezone=True), nullable=True)
+
+    # OTT cache
+    ott_results = Column(JSON, nullable=True)
+    ott_computed_at = Column(DateTime(timezone=True), nullable=True)
+    ott_reg = Column(Float, nullable=True)
+    ott_tau = Column(Float, nullable=True)
+    ott_num_iters = Column(Integer, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    user = relationship("User", back_populates="user_metadata")

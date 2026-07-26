@@ -353,7 +353,7 @@ def show_profile_resume_setup():
 
                 if extracted_skills:
                     st.write("Extracted skills:")
-                    st.write(", ".join(extracted_skills))
+                    st.write(", ".join(item["skill"] for item in extracted_skills))
                 else:
                     st.info("No skills were extracted from this resume.")
 

@@ -1,0 +1,27 @@
+soc_code,occupation_title,certification_name
+15-1252.00,Software Developers,AWS Certified Developer
+15-1252.00,Software Developers,Microsoft Certified: Azure Developer Associate
+15-1252.00,Software Developers,Oracle Certified Professional Java SE
+15-2051.00,Data Scientists,Google Professional Data Engineer
+15-2051.00,Data Scientists,Microsoft Certified: Azure Data Scientist Associate
+15-2051.00,Data Scientists,IBM Data Science Professional Certificate
+15-1212.00,Information Security Analysts,CompTIA Security+
+15-1212.00,Information Security Analysts,CISSP
+15-1212.00,Information Security Analysts,Certified Ethical Hacker (CEH)
+15-1299.05,Information Security Engineers,CompTIA Security+
+15-1299.05,Information Security Engineers,CISSP
+15-1299.05,Information Security Engineers,Certified Ethical Hacker (CEH)
+15-1242.00,Database Administrators,Oracle Certified Professional DBA
+15-1242.00,Database Administrators,Microsoft Certified: Azure Database Administrator Associate
+15-1243.00,Database Architects,Oracle Certified Professional DBA
+15-1243.00,Database Architects,Microsoft Certified: Azure Database Administrator Associate
+15-1244.00,Network and Computer Systems Administrators,CompTIA Network+
+15-1244.00,Network and Computer Systems Administrators,Cisco CCNA
+15-1254.00,Web Developers,AWS Certified Cloud Practitioner
+15-1254.00,Web Developers,Meta Front-End Developer Certificate
+15-1241.00,Computer Network Architects,Cisco CCNP
+15-1241.00,Computer Network Architects,CompTIA Network+
+15-1251.00,Computer Programmers,Oracle Certified Professional Java SE
+15-1251.00,Computer Programmers,Microsoft Certified: Azure Developer Associate
+15-1299.04,Penetration Testers,Certified Ethical Hacker (CEH)
+15-1299.04,Penetration Testers,OSCP (Offensive Security Certified Professional)

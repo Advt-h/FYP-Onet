@@ -6,6 +6,12 @@ from app.db.database import get_db
 from app.models.models import User, UserProfileMemory, UserSkill
 from app.services.resume_parser import extract_text_from_pdf
 from app.services.skill_extractor import extract_skills
+from app.services.user_metadata_service import (
+    compute_resume_hash,
+    get_or_create_metadata,
+    needs_skill_reextraction,
+    save_extracted_skills,
+)
 
 
 router = APIRouter(prefix="/resume", tags=["resume"])
@@ -24,15 +30,21 @@ async def upload_resume(
         )
 
     pdf_content = await file.read()
-    resume_text = extract_text_from_pdf(pdf_content)
-    extracted_skills = extract_skills(resume_text)
+    resume_hash = compute_resume_hash(pdf_content)
 
-    for skill_name in extracted_skills:
+    if needs_skill_reextraction(db, current_user.id, resume_hash):
+        resume_text = extract_text_from_pdf(pdf_content)
+        extracted_skills = extract_skills(resume_text)
+        save_extracted_skills(db, current_user.id, resume_hash, extracted_skills)
+    else:
+        extracted_skills = get_or_create_metadata(db, current_user.id).extracted_skills
+
+    for match in extracted_skills:
         user_skill = UserSkill(
             user_id=current_user.id,
-            skill_name=skill_name,
+            skill_name=match["skill"],
             source="resume",
-            confidence=1.0,
+            confidence=match["score"] / 100,
         )
         db.add(user_skill)
 
