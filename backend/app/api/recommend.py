@@ -10,10 +10,18 @@ from app.services.recommender import (
     generate_custom_role_recommendation,
     generate_recommendations,
     get_user_skill_names,
+    load_role_catalog,
 )
 
 
 router = APIRouter(prefix="/recommend", tags=["recommendations"])
+
+
+@router.get("/roles")
+def get_available_roles(
+    current_user: User = Depends(get_current_user),
+) -> list[str]:
+    return sorted(load_role_catalog().keys())
 
 
 @router.get("/jobs")

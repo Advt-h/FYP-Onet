@@ -572,26 +572,29 @@ def user_has_stored_skills():
     return False
 
 
+def load_available_roles():
+    response = api_request(
+        "GET",
+        "/recommend/roles",
+        headers=get_auth_headers(),
+        spinner_text="Loading role list...",
+    )
+
+    if response is not None and response.status_code == 200:
+        return response.json()
+
+    if response is not None:
+        st.error(get_error_message(response, "Could not load role list"))
+
+    return []
+
+
 def show_recommendation_dashboard():
     st.header("Recommendation Dashboard")
     st.divider()
 
     if not require_login():
         return
-
-    role_categories = [
-        "Backend Developer",
-        "Frontend Developer",
-        "Full Stack Developer",
-        "Data Analyst",
-        "Data Scientist",
-        "ML Engineer",
-        "DevOps Engineer",
-        "Cloud Engineer",
-        "Cybersecurity Analyst",
-        "Database Administrator",
-        "Software Engineer",
-    ]
 
     mode = st.radio(
         "Recommendation mode",
@@ -626,6 +629,11 @@ def show_recommendation_dashboard():
             elif response is not None:
                 st.error(get_error_message(response, "Could not generate recommendation"))
     else:
+        role_categories = load_available_roles()
+        if not role_categories:
+            st.warning("Could not load the list of available roles.")
+            return
+
         selected_role_category = st.selectbox("Target role category", role_categories)
 
         if st.button("Generate Recommendation"):
