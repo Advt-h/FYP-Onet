@@ -7,6 +7,12 @@ from app.taxonomy.onet_loader import (
     get_priority_skill_vocabulary,
 )
 
+# Bump this any time extract_skills()'s matching logic changes -- it's
+# compared against UserMetadata.extractor_version to invalidate stale cached
+# skill lists (see needs_skill_reextraction() in user_metadata_service.py),
+# even when the same resume file is re-uploaded.
+EXTRACTOR_VERSION = 2
+
 FUZZY_THRESHOLD = 85
 FUZZY_MIN_TOKEN_LENGTH = 3
 FUZZY_MIN_VOCAB_LENGTH = 4
@@ -57,7 +63,7 @@ def _compile_alias_patterns(alias_map: dict[str, str]) -> list[tuple[re.Pattern,
 
 
 def _required_length_ratio(vocab_entry: str) -> float:
-    return 0.85 if len(vocab_entry) < 6 else FUZZY_MIN_LENGTH_RATIO
+    return 0.85
 
 
 def _length_ratio_ok(a: str, b: str) -> bool:
@@ -119,7 +125,7 @@ def extract_skills(text: str) -> list[dict]:
             continue
 
         result = process.extractOne(
-            token, candidates, scorer=fuzz.partial_ratio, score_cutoff=FUZZY_THRESHOLD
+            token, candidates, scorer=fuzz.ratio, score_cutoff=FUZZY_THRESHOLD
         )
         if result is None:
             continue

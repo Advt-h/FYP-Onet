@@ -39,6 +39,11 @@ async def upload_resume(
     else:
         extracted_skills = get_or_create_metadata(db, current_user.id).extracted_skills
 
+    db.query(UserSkill).filter(
+        UserSkill.user_id == current_user.id,
+        UserSkill.source == "resume",
+    ).delete(synchronize_session=False)
+
     for match in extracted_skills:
         user_skill = UserSkill(
             user_id=current_user.id,

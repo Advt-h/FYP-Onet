@@ -84,6 +84,28 @@ class CustomRoleRequest(BaseModel):
     role_category: str
 
 
+class OttReportRequest(BaseModel):
+    role: str
+    readiness_score: float
+    missing_skills: list[str] = []
+
+
+class CacheStateResponse(BaseModel):
+    resume_hash: str | None = None
+    extractor_version: int | None = None
+    skills_extracted_at: datetime | None = None
+    extracted_skills_populated: bool
+    extracted_skills_count: int | None = None
+    ott_results_populated: bool
+    ott_results_size_bytes: int | None = None
+    ott_computed_at: datetime | None = None
+    ott_reg: float | None = None
+    ott_tau: float | None = None
+    ott_num_iters: int | None = None
+    would_reextract_skills: bool
+    would_recompute_ott: bool
+
+
 class UserProfileMemorySchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

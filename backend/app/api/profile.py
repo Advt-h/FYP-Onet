@@ -6,6 +6,7 @@ from app.db.database import get_db
 from app.models.models import (
     RecommendationHistory,
     User,
+    UserMetadata,
     UserProfile,
     UserProfileMemory,
     UserProject,
@@ -221,6 +222,19 @@ def reset_profile_data(
     db.query(UserProfileMemory).filter(
         UserProfileMemory.user_id == current_user.id
     ).delete(synchronize_session=False)
+
+    metadata = db.query(UserMetadata).filter(UserMetadata.user_id == current_user.id).first()
+    if metadata is not None:
+        metadata.resume_hash = None
+        metadata.extracted_skills = None
+        metadata.skills_extracted_at = None
+        metadata.extractor_version = None
+        metadata.ott_results = None
+        metadata.ott_computed_at = None
+        metadata.ott_reg = None
+        metadata.ott_tau = None
+        metadata.ott_num_iters = None
+
     db.commit()
 
     return {"message": "User profile data reset successfully"}

@@ -135,6 +135,7 @@ class UserMetadata(Base):
     resume_hash = Column(String, nullable=True)
     extracted_skills = Column(JSON, nullable=True)
     skills_extracted_at = Column(DateTime(timezone=True), nullable=True)
+    extractor_version = Column(Integer, nullable=True)
 
     # OTT cache
     ott_results = Column(JSON, nullable=True)

@@ -256,30 +256,60 @@ def get_user_skill_names(db: Session, user: User) -> list[str]:
     return [skill.skill_name for skill in stored_skills]
 
 
+def _format_job_listings_line(job_listings: list[dict]) -> str:
+    """Same honest-or-empty framing the Groq synthesis prompt uses -- list
+    what was actually scraped, or say plainly that nothing was found.
+    Never invents a listing that isn't in job_listings."""
+    if not job_listings:
+        return "No relevant job listings were found for this role."
+    listed = "; ".join(
+        f"{job['title']} at {job['company']} ({job['link']})" for job in job_listings[:5]
+    )
+    return f"Relevant job openings currently include: {listed}."
+
+
 def generate_career_readiness_report(
     role: str,
     match_score: float,
     missing_skills: list[str],
     user_skill_names: list[str],
-) -> str:
-    readiness_percent = round(match_score * 100)
+    job_listings: list[dict] | None = None,
+) -> dict[str, Any]:
+    best_fit_percent = round(match_score * 100, 3)
     top_missing_skills = ", ".join(missing_skills[:5]) if missing_skills else "advanced skills"
     top_user_skills = ", ".join(user_skill_names[:5]) if user_skill_names else "basic skills"
+    # None (the default) means the caller has no job-scraping context at all
+    # (/recommend/report, /recommend/ott-report) -- leave the report exactly
+    # as it was before job_listings existed. Only a real call site that
+    # scraped jobs this run (pipeline.py) passes a list (possibly empty),
+    # which is when the honest list-or-"none found" line should appear.
+    job_listings_line = (
+        _format_job_listings_line(job_listings) if job_listings is not None else ""
+    )
 
-    fallback_report = f"You are {readiness_percent}% ready for a {role} position. You have a good foundation with your current skills but need to focus on: {top_missing_skills}. Start by learning one of these missing skills through targeted practice or courses."
+    fallback_report = f"Your best fit score for a {role} position is {best_fit_percent:.3f}%, ranking ahead of the other roles evaluated for you. You have a good foundation with your current skills but need to focus on: {top_missing_skills}. Start by learning one of these missing skills through targeted practice or courses."
+    if job_listings_line:
+        fallback_report += f" {job_listings_line}"
 
     try:
         # Quick health check with very short timeout
         requests.get("http://localhost:11434/api/tags", timeout=2)
     except Exception:
         # Ollama not available, return fallback immediately
-        return fallback_report
+        return {"report": fallback_report, "is_ai_generated": False}
 
-    prompt = f"""Write a 3-4 sentence personalized career readiness report in second person for a {role} role.
-Your readiness level is {readiness_percent}%.
+    jobs_prompt_section = (
+        f"\n{job_listings_line} Mention this job-openings information plainly using only "
+        "what's stated above -- never invent a job listing, company, or link that isn't "
+        "given here.\n"
+        if job_listings_line
+        else ""
+    )
+    prompt = f"""Write a 3-4 sentence personalized career fit report in second person for a {role} role.
+Your best fit score is {best_fit_percent:.3f}%. Quote this number exactly as given, to 3 decimal places -- do not round it further. This score shows how this role compares to the other roles evaluated for you -- it is NOT a percentage of skills you already have, and NOT a measure of how ready or prepared you are to start the job. Never use the words "readiness," "ready," or "prepared" to describe this score; call it a "best fit score" or "best fit rank" instead.
 Your matched skills include: {top_user_skills}.
 The missing skills you need are: {top_missing_skills}.
-End with one actionable next step. Do not use bullet points."""
+{jobs_prompt_section}End with one actionable next step. Do not use bullet points."""
 
     try:
         response = requests.post(
@@ -289,12 +319,15 @@ End with one actionable next step. Do not use bullet points."""
                 "stream": False,
                 "prompt": prompt,
             },
-            timeout=20,
+            # Confirmed on this machine: the real prompt (role + skills +
+            # instructions) takes ~22s against local Mistral -- 20s left
+            # near-zero margin and was silently falling back every time.
+            timeout=40,
         )
         response.raise_for_status()
-        return response.json()["response"].strip()
+        return {"report": response.json()["response"].strip(), "is_ai_generated": True}
     except Exception:
-        return fallback_report
+        return {"report": fallback_report, "is_ai_generated": False}
 
 
 def build_recommendation(
@@ -327,7 +360,7 @@ def build_recommendation(
     # TODO: integrate GitHub skill-to-project dataset for project recommendations
     recommended_projects = []
     recommended_certifications = get_certifications_for_role(role)
-    career_readiness_report = generate_career_readiness_report(role, match_score, missing_skills, user_skill_names)
+    report_result = generate_career_readiness_report(role, match_score, missing_skills, user_skill_names)
 
     return {
         "role": role,
@@ -337,7 +370,8 @@ def build_recommendation(
         "recommended_courses": recommended_courses,
         "recommended_projects": recommended_projects,
         "recommended_certifications": recommended_certifications,
-        "career_readiness_report": career_readiness_report,
+        "career_readiness_report": report_result["report"],
+        "is_ai_generated": report_result["is_ai_generated"],
     }
 
 
@@ -579,3 +613,136 @@ def evaluate_roles_ott(
         print(f"\n  Dominant stage: {_TIMING_STAGE_LABELS[dominant_stage]} ({dominant_pct:.1f}% of total)\n")
 
     return results
+
+
+def get_ott_missing_skills_for_role(
+    role: str,
+    user_skill_names: list[str],
+    reg: float = 0.02,
+    tau: float = 1.0,
+    num_iters: int = 1000,
+    # A skill genuinely present in the user's list (e.g. "mysql") still
+    # rarely lands at fulfillment_ratio == 1.0 exactly -- entropic Sinkhorn
+    # diffuses some of its mass across other required skills in a dense
+    # cluster of synonyms (e.g. other SQL/database skills), so an
+    # essentially-satisfied skill can sit at ~0.99 rather than 1.0. Filtering
+    # on gap > 0 (fulfillment_ratio < 1.0 exactly) therefore flagged
+    # genuinely-held skills as "missing". 0.90 was chosen empirically:
+    # confirmed low enough to clear a user's real exact-match skills (lowest
+    # observed case sat at 0.9962) while still catching skills the user
+    # clearly doesn't have.
+    fulfillment_threshold: float = 0.90,
+) -> list[dict]:
+    """Missing skills for a single role, worst-covered first.
+
+    evaluate_roles_ott()'s public skill_gaps output doesn't carry the
+    embedding-distance cost that drove each gap, so this recomputes the same
+    transport plan for just this one role (same building blocks, same
+    default reg/tau/num_iters) to attach each missing skill's cheapest
+    available match cost as auxiliary data, then sorts by fulfillment_ratio
+    ascending -- genuinely underserved skills first, not merely low-cost
+    ones.
+    """
+    soc_code = resolve_soc_code(role)
+    if soc_code is None:
+        return []
+
+    required_skills = get_required_skills_for_role(role)
+    if not required_skills or not user_skill_names:
+        return []
+
+    importance_weights = get_importance_weights_for_skills(soc_code, required_skills)
+
+    user_embeddings = np.array([get_skill_embedding(s) for s in user_skill_names])
+    required_embeddings = np.array([get_skill_embedding(s) for s in required_skills])
+    distances = _cosine_distance_matrix(user_embeddings, required_embeddings)
+    cost_matrix = build_importance_weighted_cost(distances, importance_weights)
+
+    n_user = len(user_skill_names)
+    n_required = len(required_skills)
+    source_weights = np.full(n_user, 1 / n_user)
+    target_weights = np.full(n_required, 1 / n_required)
+
+    transport_plan = sinkhorn_unbalanced(
+        cost_matrix, source_weights, target_weights, reg=reg, tau=tau, num_iters=num_iters
+    )
+    skill_gaps = compute_skill_gaps(transport_plan, target_weights, required_skills)
+
+    skill_to_index = {skill: j for j, skill in enumerate(required_skills)}
+    missing = [gap for gap in skill_gaps if gap["fulfillment_ratio"] < fulfillment_threshold]
+    for gap in missing:
+        j = skill_to_index[gap["skill"]]
+        gap["cost"] = float(cost_matrix[:, j].min())
+
+    missing.sort(key=lambda gap: gap["fulfillment_ratio"])
+    return missing
+
+
+def count_genuine_skill_matches(
+    role: str,
+    user_skill_names: list[str],
+    reg: float = 0.02,
+    tau: float = 1.0,
+    num_iters: int = 1000,
+    dominant_share_threshold: float = 0.50,
+    close_cost_threshold: float = 0.05,
+) -> list[dict]:
+    """Required skills genuinely matched by one close, dominant contributor.
+
+    fulfillment_ratio >= threshold (the Missing Skills cutoff) is not the
+    same thing as "the user actually has this skill" -- entropic Sinkhorn
+    diffusion means 15-20 unrelated user skills can each leak a small amount
+    of mass into a required skill, summing past the fulfillment bar with no
+    single close match behind it (confirmed: 52 of 60 skills crossing the
+    0.90 mark for one test case had no contributor above cost 0.05). A
+    required skill only counts here if its single largest contributor
+    supplies more than `dominant_share_threshold` of its received transport
+    mass AND that contributor's embedding cost is below
+    `close_cost_threshold` -- i.e. a real close match, not accumulated
+    noise. This is intentionally stricter than, and independent of, the
+    Missing Skills list's fulfillment_ratio threshold.
+    """
+    soc_code = resolve_soc_code(role)
+    if soc_code is None:
+        return []
+
+    required_skills = get_required_skills_for_role(role)
+    if not required_skills or not user_skill_names:
+        return []
+
+    importance_weights = get_importance_weights_for_skills(soc_code, required_skills)
+
+    user_embeddings = np.array([get_skill_embedding(s) for s in user_skill_names])
+    required_embeddings = np.array([get_skill_embedding(s) for s in required_skills])
+    distances = _cosine_distance_matrix(user_embeddings, required_embeddings)
+    cost_matrix = build_importance_weighted_cost(distances, importance_weights)
+
+    n_user = len(user_skill_names)
+    n_required = len(required_skills)
+    source_weights = np.full(n_user, 1 / n_user)
+    target_weights = np.full(n_required, 1 / n_required)
+
+    transport_plan = sinkhorn_unbalanced(
+        cost_matrix, source_weights, target_weights, reg=reg, tau=tau, num_iters=num_iters
+    )
+
+    genuine_matches = []
+    for j, skill in enumerate(required_skills):
+        column = transport_plan[:, j]
+        total_mass = float(column.sum())
+        if total_mass <= 0:
+            continue
+
+        top_idx = int(np.argmax(column))
+        top_share = float(column[top_idx]) / total_mass
+        top_cost = float(cost_matrix[top_idx, j])
+
+        if top_share > dominant_share_threshold and top_cost < close_cost_threshold:
+            genuine_matches.append({
+                "skill": skill,
+                "top_contributor": user_skill_names[top_idx],
+                "top_share": top_share,
+                "top_cost": top_cost,
+            })
+
+    return genuine_matches

@@ -1,0 +1,61 @@
+from typing import TypedDict
+
+
+class PipelineState(TypedDict):
+    # Input plumbing, not one of the requested result fields. It carries the
+    # uploaded PDF bytes so parse_resume_tool can share the same
+    # (state) -> state signature as every other stage tool.
+    resume_pdf_bytes: bytes
+
+    # Optional: a specific catalog role name to evaluate instead of ranking
+    # all 38. None (the default) preserves the original auto-rank-everything
+    # behavior -- passed straight through to evaluate_roles_ott().
+    target_role: str | None
+
+    raw_resume_text: str
+    extracted_skills: list[dict]
+    user_profile: dict
+    ranked_roles: list[dict]
+    # Cost-ordered, fulfillment_threshold=0.90-filtered missing skills for
+    # the top-ranked role (get_ott_missing_skills_for_role) -- the same
+    # function the dashboard's /recommend/ott-roles uses. This, not
+    # _raw_skill_gaps, is what a real skill-gap consumer should read.
+    missing_skills: list[dict]
+    # Count of required skills genuinely matched by one close, dominant
+    # contributor (count_genuine_skill_matches, dominant_share>0.50,
+    # cost<0.05) for the top-ranked role -- same function the dashboard uses
+    # for its "Best Fit Rank" match-count stat.
+    genuine_match_count: int
+    # Raw, unfiltered compute_skill_gaps() output for the top-ranked role --
+    # every required skill's fulfillment_ratio/gap, no thresholding or
+    # genuine-match classification applied. Kept for debugging only.
+    _raw_skill_gaps: list[dict]
+    recommended_jobs: list[dict]
+    recommended_courses: list[str]
+    final_report: str
+    # Which path actually produced final_report: "groq" (primary LLM
+    # succeeded), "ollama" (Groq unavailable/failed, local Mistral
+    # succeeded), or "fallback_template" (both unavailable, deterministic
+    # string) -- mirrors the is_ai_generated honesty flag used on the
+    # dashboard's report endpoints.
+    report_source: str
+    stage_errors: dict[str, str]
+
+
+def create_initial_state(resume_pdf_bytes: bytes, target_role: str | None = None) -> PipelineState:
+    return PipelineState(
+        resume_pdf_bytes=resume_pdf_bytes,
+        target_role=target_role,
+        raw_resume_text="",
+        extracted_skills=[],
+        user_profile={},
+        ranked_roles=[],
+        missing_skills=[],
+        genuine_match_count=0,
+        _raw_skill_gaps=[],
+        recommended_jobs=[],
+        recommended_courses=[],
+        final_report="",
+        report_source="",
+        stage_errors={},
+    )

@@ -11,20 +11,29 @@ def create_tables():
 
 def add_missing_columns():
     inspector = inspect(engine)
-    if "recommendation_history" not in inspector.get_table_names():
-        return
+    table_names = inspector.get_table_names()
 
-    columns = {
-        column["name"]
-        for column in inspector.get_columns("recommendation_history")
-    }
-    if "recommended_certifications" in columns:
-        return
+    if "recommendation_history" in table_names:
+        columns = {
+            column["name"]
+            for column in inspector.get_columns("recommendation_history")
+        }
+        if "recommended_certifications" not in columns:
+            with engine.begin() as connection:
+                connection.execute(
+                    text("ALTER TABLE recommendation_history ADD COLUMN recommended_certifications JSON")
+                )
 
-    with engine.begin() as connection:
-        connection.execute(
-            text("ALTER TABLE recommendation_history ADD COLUMN recommended_certifications JSON")
-        )
+    if "user_metadata" in table_names:
+        columns = {
+            column["name"]
+            for column in inspector.get_columns("user_metadata")
+        }
+        if "extractor_version" not in columns:
+            with engine.begin() as connection:
+                connection.execute(
+                    text("ALTER TABLE user_metadata ADD COLUMN extractor_version INTEGER")
+                )
 
 
 if __name__ == "__main__":

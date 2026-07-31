@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.models.models import UserMetadata
+from app.services.skill_extractor import EXTRACTOR_VERSION
 
 
 def get_or_create_metadata(db: Session, user_id: int) -> UserMetadata:
@@ -46,7 +47,11 @@ def compute_resume_hash(file_bytes: bytes) -> str:
 
 def needs_skill_reextraction(db: Session, user_id: int, new_resume_hash: str) -> bool:
     metadata = get_or_create_metadata(db, user_id)
-    return metadata.resume_hash is None or metadata.resume_hash != new_resume_hash
+    return (
+        metadata.resume_hash is None
+        or metadata.resume_hash != new_resume_hash
+        or metadata.extractor_version != EXTRACTOR_VERSION
+    )
 
 
 def save_extracted_skills(
@@ -59,6 +64,7 @@ def save_extracted_skills(
     metadata.resume_hash = resume_hash
     metadata.extracted_skills = extracted_skills
     metadata.skills_extracted_at = datetime.now(timezone.utc)
+    metadata.extractor_version = EXTRACTOR_VERSION
 
     db.commit()
     db.refresh(metadata)

@@ -1,17 +1,14 @@
 import csv
-import sys
 from pathlib import Path
 
 import requests
 import streamlit as st
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from backend.app.services.job_scraper import scrape_jobs
-
 
 BACKEND_URL = "http://127.0.0.1:8000"
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TECHNICAL_SKILLS_PATH = PROJECT_ROOT / "backend" / "data" / "processed" / "technical_skills.csv"
+AUTO_RECOMMEND_LABEL = "Auto-recommend (all roles)"
 
 
 st.set_page_config(
@@ -35,7 +32,16 @@ if "recommendation_result" not in st.session_state:
     st.session_state.recommendation_result = None
 
 if "selected_page" not in st.session_state:
-    st.session_state.selected_page = "Profile & Resume Setup"
+    st.session_state.selected_page = "Onboarding"
+
+if "resume_bytes" not in st.session_state:
+    st.session_state.resume_bytes = None
+
+if "resume_filename" not in st.session_state:
+    st.session_state.resume_filename = None
+
+if "target_role_selection" not in st.session_state:
+    st.session_state.target_role_selection = AUTO_RECOMMEND_LABEL
 
 
 def get_auth_headers():
@@ -168,6 +174,9 @@ def clear_profile_session_data():
         "recommendations",
         "recommendation_result",
         "extracted_skills",
+        "resume_bytes",
+        "resume_filename",
+        "target_role_selection",
     ]
 
     for key in keys_to_clear:
@@ -253,125 +262,24 @@ def show_login_register_page():
                 st.error(message)
 
 
-def show_profile_resume_setup():
-    st.header("Profile & Resume Setup")
-    st.divider()
-
-    if not require_login():
-        return
-
-    profile = {}
+def load_available_roles():
     response = api_request(
         "GET",
-        "/profile/me",
+        "/recommend/roles",
         headers=get_auth_headers(),
-        spinner_text="Loading profile...",
+        spinner_text="Loading role list...",
     )
 
     if response is not None and response.status_code == 200:
-        profile = response.json()
-    elif response is not None and response.status_code != 404:
-        st.warning(get_error_message(response, "Could not load your profile"))
+        return response.json()
 
-    preferred_roles = profile.get("preferred_roles") or []
+    if response is not None:
+        st.error(get_error_message(response, "Could not load role list"))
 
-    with st.form("profile_form"):
-        name = st.text_input("Name", value=profile.get("name", ""))
-        education = st.text_input("Education", value=profile.get("education") or "")
-        experience_years = st.number_input(
-            "Experience years",
-            min_value=0.0,
-            step=0.5,
-            value=float(profile.get("experience_years") or 0.0),
-        )
-        career_goal = st.text_area(
-            "Career goal",
-            value=profile.get("career_goal") or "",
-        )
-        preferred_roles_text = st.text_input(
-            "Preferred roles",
-            value=", ".join(preferred_roles),
-        )
-        preferred_location = st.text_input(
-            "Preferred location",
-            value=profile.get("preferred_location") or "",
-        )
-        submitted = st.form_submit_button("Save Profile")
-
-    if submitted:
-        roles = [
-            role.strip()
-            for role in preferred_roles_text.split(",")
-            if role.strip()
-        ]
-        profile_data = {
-            "name": name,
-            "education": education or None,
-            "experience_years": experience_years,
-            "career_goal": career_goal or None,
-            "preferred_roles": roles,
-            "preferred_location": preferred_location or None,
-        }
-
-        response = api_request(
-            "POST",
-            "/profile",
-            json=profile_data,
-            headers=get_auth_headers(),
-            spinner_text="Saving profile...",
-        )
-
-        if response is not None and response.status_code == 200:
-            st.success("Profile saved successfully.")
-        elif response is not None:
-            st.error(get_error_message(response, "Could not save profile"))
-
-    st.subheader("Upload Resume")
-    resume_file = st.file_uploader("Upload PDF resume", type=["pdf"])
-
-    if resume_file is not None:
-        if st.button("Upload Resume"):
-            files = {
-                "file": (
-                    resume_file.name,
-                    resume_file.getvalue(),
-                    "application/pdf",
-                )
-            }
-            response = api_request(
-                "POST",
-                "/resume/upload",
-                files=files,
-                headers=get_auth_headers(),
-                spinner_text="Uploading resume...",
-                timeout=30,
-            )
-
-            if response is not None and response.status_code == 200:
-                extracted_skills = response.json().get("extracted_skills", [])
-                st.success("Resume uploaded successfully.")
-
-                if extracted_skills:
-                    st.write("Extracted skills:")
-                    st.write(", ".join(item["skill"] for item in extracted_skills))
-                else:
-                    st.info("No skills were extracted from this resume.")
-
-                st.info(
-                    "Extracted skills are saved automatically and can be reviewed "
-                    "in the Skill Management page."
-                )
-            elif response is not None:
-                st.error(get_error_message(response, "Could not upload resume"))
+    return []
 
 
-def show_skill_management():
-    st.header("Skill Management")
-    st.divider()
-
-    if not require_login():
-        return
-
+def _render_skill_management_section():
     st.subheader("Extracted & Stored Skills")
     st.info("Resume extracted skills appear automatically here.")
     st.caption("Only recognized technical skills are displayed.")
@@ -450,6 +358,195 @@ def show_skill_management():
             st.rerun()
 
 
+def show_onboarding():
+    st.header("Onboarding")
+    st.divider()
+
+    if not require_login():
+        return
+
+    profile = {}
+    response = api_request(
+        "GET",
+        "/profile/me",
+        headers=get_auth_headers(),
+        spinner_text="Loading profile...",
+    )
+
+    if response is not None and response.status_code == 200:
+        profile = response.json()
+    elif response is not None and response.status_code != 404:
+        st.warning(get_error_message(response, "Could not load your profile"))
+
+    preferred_roles = profile.get("preferred_roles") or []
+
+    with st.form("profile_form"):
+        name = st.text_input("Name", value=profile.get("name", ""))
+        education = st.text_input("Education", value=profile.get("education") or "")
+        experience_years = st.number_input(
+            "Experience years",
+            min_value=0.0,
+            step=0.5,
+            value=float(profile.get("experience_years") or 0.0),
+        )
+        career_goal = st.text_area(
+            "Career goal",
+            value=profile.get("career_goal") or "",
+        )
+        preferred_roles_text = st.text_input(
+            "Preferred roles",
+            value=", ".join(preferred_roles),
+        )
+        preferred_location = st.text_input(
+            "Preferred location",
+            value=profile.get("preferred_location") or "",
+        )
+        submitted = st.form_submit_button("Save Profile")
+
+    if submitted:
+        roles = [
+            role.strip()
+            for role in preferred_roles_text.split(",")
+            if role.strip()
+        ]
+        profile_data = {
+            "name": name,
+            "education": education or None,
+            "experience_years": experience_years,
+            "career_goal": career_goal or None,
+            "preferred_roles": roles,
+            "preferred_location": preferred_location or None,
+        }
+
+        response = api_request(
+            "POST",
+            "/profile",
+            json=profile_data,
+            headers=get_auth_headers(),
+            spinner_text="Saving profile...",
+        )
+
+        if response is not None and response.status_code == 200:
+            st.success("Profile saved successfully.")
+        elif response is not None:
+            st.error(get_error_message(response, "Could not save profile"))
+
+    st.divider()
+    st.subheader("Upload Resume")
+    resume_file = st.file_uploader("Upload PDF resume", type=["pdf"])
+
+    if resume_file is not None:
+        if st.button("Upload Resume"):
+            file_bytes = resume_file.getvalue()
+            files = {"file": (resume_file.name, file_bytes, "application/pdf")}
+            response = api_request(
+                "POST",
+                "/resume/upload",
+                files=files,
+                headers=get_auth_headers(),
+                spinner_text="Uploading resume...",
+                timeout=30,
+            )
+
+            if response is not None and response.status_code == 200:
+                extracted_skills = response.json().get("extracted_skills", [])
+                st.success("Resume uploaded successfully.")
+
+                if extracted_skills:
+                    st.write("Extracted skills:")
+                    st.write(", ".join(item["skill"] for item in extracted_skills))
+                else:
+                    st.info("No skills were extracted from this resume.")
+
+                st.info("Extracted skills are saved automatically and reviewable below.")
+
+                # Cached for the Recommendation page, so the pipeline can be
+                # re-run (e.g. after changing the target role) without
+                # re-uploading -- server-side hash caching still decides
+                # whether it actually needs to re-extract skills.
+                st.session_state.resume_bytes = file_bytes
+                st.session_state.resume_filename = resume_file.name
+            elif response is not None:
+                st.error(get_error_message(response, "Could not upload resume"))
+
+    if st.session_state.resume_bytes:
+        st.caption(f"Resume ready for recommendations: {st.session_state.resume_filename}")
+
+    st.divider()
+    _render_skill_management_section()
+
+    st.divider()
+    st.subheader("Target Role (optional)")
+    st.caption(
+        "Choose a specific role to evaluate on the Recommendation page, or "
+        "leave this on auto-recommend to rank all catalog roles."
+    )
+    role_categories = load_available_roles()
+    options = [AUTO_RECOMMEND_LABEL] + role_categories
+    current_selection = st.session_state.get("target_role_selection", AUTO_RECOMMEND_LABEL)
+    default_index = options.index(current_selection) if current_selection in options else 0
+    selected = st.selectbox("Target role", options, index=default_index)
+    st.session_state.target_role_selection = selected
+
+    st.divider()
+    _render_cache_debug_section()
+
+
+def _render_cache_debug_section():
+    with st.expander("Cache debug", expanded=False):
+        if st.button("Refresh", key="cache_debug_refresh"):
+            st.rerun()
+
+        response = api_request(
+            "GET",
+            "/debug/cache-state",
+            headers=get_auth_headers(),
+            spinner_text="Loading cache state...",
+        )
+
+        if response is None:
+            return
+        if response.status_code != 200:
+            st.warning(get_error_message(response, "Could not load cache state"))
+            return
+
+        state = response.json()
+
+        skills_note = (
+            "Skills will be re-extracted on next upload"
+            if state["would_reextract_skills"]
+            else "Skills are cached, will reuse"
+        )
+        ott_note = (
+            "OTT results will be recomputed on next request"
+            if state["would_recompute_ott"]
+            else "OTT results are cached, will reuse"
+        )
+
+        rows = [
+            ("resume_hash", state["resume_hash"], ""),
+            ("extractor_version", state["extractor_version"], ""),
+            ("skills_extracted_at", state["skills_extracted_at"], ""),
+            ("extracted_skills_populated", state["extracted_skills_populated"], ""),
+            ("extracted_skills_count", state["extracted_skills_count"], ""),
+            ("would_reextract_skills", state["would_reextract_skills"], skills_note),
+            ("ott_results_populated", state["ott_results_populated"], ""),
+            ("ott_results_size_bytes", state["ott_results_size_bytes"], ""),
+            ("ott_computed_at", state["ott_computed_at"], ""),
+            ("ott_reg", state["ott_reg"], ""),
+            ("ott_tau", state["ott_tau"], ""),
+            ("ott_num_iters", state["ott_num_iters"], ""),
+            ("would_recompute_ott", state["would_recompute_ott"], ott_note),
+        ]
+        st.table(
+            {
+                "field": [r[0] for r in rows],
+                "value": [_normalize_cache_debug_value(r[1]) for r in rows],
+                "note": [r[2] for r in rows],
+            }
+        )
+
+
 def show_list_items(items, empty_message):
     if items:
         for item in items:
@@ -466,7 +563,15 @@ def format_match_score(match_score):
     if 0 <= score <= 1:
         score = score * 100
 
-    return int(score)
+    return round(score, 3)
+
+
+def _normalize_cache_debug_value(value):
+    if value is None:
+        return "None"
+    if isinstance(value, (bool, int, float)):
+        return str(value)
+    return str(value)
 
 
 def get_recommendation_track(recommendation):
@@ -489,30 +594,46 @@ def display_recommendation(recommendation):
             st.info(career_readiness_report)
         st.divider()
 
+    is_ott = recommendation.get("_is_ott", False)
+
     with st.container(border=True):
         st.header("Recommended Career Track")
         st.success(role_category)
 
         st.divider()
 
-        st.subheader("Match Score")
+        st.subheader("Best Fit Rank" if is_ott else "Match Score")
         if match_score is None:
             st.write("Not available")
         else:
             st.progress(match_score / 100)
             st.metric(
-                label="Match Score",
-                value=f"{match_score}%",
+                label="Best Fit Rank" if is_ott else "Match Score",
+                value=f"{match_score:.3f}%",
             )
+            if is_ott:
+                st.caption(
+                    "Relative ranking across all evaluated roles -- not an "
+                    "absolute readiness percentage."
+                )
+                matched = recommendation.get("_ott_matched_count")
+                required = recommendation.get("_ott_required_count")
+                if matched is not None and required is not None:
+                    st.write(f"**{matched} of {required}** required skills directly matched")
 
-    st.divider()
-    with st.container(border=True):
-        st.subheader("Top Suggested Roles")
-        if specific_roles:
-            for role in specific_roles:
-                st.write(f"• {role}")
-        else:
-            st.info("No suggested roles found.")
+    # Top Suggested Roles only makes sense when the pipeline evaluated all
+    # roles and has other candidates to compare against -- when a specific
+    # target_role was picked, only that one role was evaluated, so there's
+    # nothing else to list here.
+    if not recommendation.get("_target_role_selected", False):
+        st.divider()
+        with st.container(border=True):
+            st.subheader("Top Suggested Roles")
+            if specific_roles:
+                for role in specific_roles:
+                    st.write(f"• {role}")
+            else:
+                st.info("No suggested roles found.")
 
     st.divider()
     with st.container(border=True):
@@ -526,169 +647,165 @@ def display_recommendation(recommendation):
         else:
             st.info("No missing skills found.")
 
+    # Recommended Certifications: hidden until real data is available --
+    # recommended_certifications is currently always [] (recommender.py
+    # stub), so there's nothing to render. Data extraction above is left
+    # untouched; re-enabling this section later is just restoring this block.
+
+    # Live Job Listings -- rendered from the same recommended_jobs data the
+    # pipeline scraped once and fed into the AI report, not a fresh scrape.
+    # This keeps the two sections from ever disagreeing (see job_scraper.py:
+    # scrape_jobs() is uncached/non-deterministic, so two separate calls
+    # routinely returned different results before this fix).
+    jobs = recommendation.get("recommended_jobs") or []
     st.divider()
     with st.container(border=True):
-        st.subheader("Recommended Certifications")
-        if recommended_certifications:
-            for cert in recommended_certifications:
-                st.write(f"• {cert}")
-        else:
-            st.info("No certifications found.")
-
-    # Live Job Listings
-    try:
-        jobs = scrape_jobs(role_category)
+        st.subheader("Live Job Listings")
         if jobs:
-            st.divider()
-            with st.container(border=True):
-                st.subheader("Live Job Listings")
-                for job in jobs:
-                    job_card_html = f"""
-                    <div style="margin-bottom: 16px; padding: 12px; background-color: #0f1419; border-radius: 8px;">
-                        <div style="color: white; font-weight: bold; font-size: 16px; margin-bottom: 8px;">{job['title']}</div>
-                        <div style="color: #8b949e; font-size: 14px; margin-bottom: 8px;">{job['company']} • {job['location']}</div>
-                        <a href="{job['link']}" target="_blank" style="color: #00bcd4; text-decoration: none; font-size: 14px;">View Job →</a>
-                    </div>
-                    """
-                    st.markdown(job_card_html, unsafe_allow_html=True)
-    except Exception:
-        pass
+            for job in jobs:
+                job_card_html = f"""
+                <div style="margin-bottom: 16px; padding: 12px; background-color: #0f1419; border-radius: 8px;">
+                    <div style="color: white; font-weight: bold; font-size: 16px; margin-bottom: 8px;">{job['title']}</div>
+                    <div style="color: #8b949e; font-size: 14px; margin-bottom: 8px;">{job['company']} • {job['location']}</div>
+                    <a href="{job['link']}" target="_blank" style="color: #00bcd4; text-decoration: none; font-size: 14px;">View Job →</a>
+                </div>
+                """
+                st.markdown(job_card_html, unsafe_allow_html=True)
+        else:
+            st.info("No live job listings were found for this role.")
 
 
-def user_has_stored_skills():
+def agent_pipeline_response_to_recommendation(data):
+    ranked_roles = data.get("ranked_roles") or []
+    top = ranked_roles[0] if ranked_roles else {}
+    other_roles = [entry["role"] for entry in ranked_roles[1:]]
+    missing_skills = [gap["skill"] for gap in (data.get("missing_skills") or [])[:10]]
+    required_count = len(data.get("_raw_skill_gaps") or []) or None
+
+    return {
+        "role": top.get("role"),
+        "match_score": top.get("readiness_score"),
+        "specific_roles": other_roles,
+        "missing_skills": missing_skills,
+        "recommended_courses": [],
+        "recommended_projects": [],
+        "recommended_certifications": [],
+        "recommended_jobs": data.get("recommended_jobs") or [],
+        "_is_ott": True,
+        "_ott_matched_count": data.get("genuine_match_count"),
+        "_ott_required_count": required_count,
+        "final_report": data.get("final_report", ""),
+        "report_source": data.get("report_source", ""),
+    }
+
+
+def has_valid_backend_cache():
+    """Checks the backend/DB directly (via /debug/cache-state) for whether
+    this user already has valid cached skills -- independent of
+    st.session_state, which resets on every server restart even though the
+    DB cache does not."""
     response = api_request(
         "GET",
-        "/profile/skills",
+        "/debug/cache-state",
         headers=get_auth_headers(),
-        spinner_text="Checking stored skills...",
+        spinner_text="Checking for cached resume data...",
     )
+    if response is None or response.status_code != 200:
+        return False
 
-    if response is not None and response.status_code == 200:
-        return len(response.json()) > 0
-
-    if response is not None:
-        st.error(get_error_message(response, "Could not check stored skills"))
-
-    return False
+    cache_state = response.json()
+    return bool(cache_state.get("extracted_skills_populated") and cache_state.get("resume_hash"))
 
 
-def load_available_roles():
-    response = api_request(
-        "GET",
-        "/recommend/roles",
-        headers=get_auth_headers(),
-        spinner_text="Loading role list...",
-    )
-
-    if response is not None and response.status_code == 200:
-        return response.json()
-
-    if response is not None:
-        st.error(get_error_message(response, "Could not load role list"))
-
-    return []
-
-
-def show_recommendation_dashboard():
-    st.header("Recommendation Dashboard")
+def show_recommendation():
+    st.header("Recommendation")
     st.divider()
 
     if not require_login():
         return
 
-    mode = st.radio(
-        "Recommendation mode",
-        ["Automatic Recommendation", "User-selected Target Role"],
-        horizontal=True,
+    has_resume_this_session = bool(st.session_state.resume_bytes)
+    # Only hit the backend when there's nothing in this session already --
+    # avoids an extra round trip on every rerun once a resume is uploaded.
+    can_use_cached_skills = has_resume_this_session or has_valid_backend_cache()
+
+    if not can_use_cached_skills:
+        st.warning("Upload your resume on the Onboarding page first.")
+        return
+
+    target_role_selection = st.session_state.get("target_role_selection", AUTO_RECOMMEND_LABEL)
+    target_role = None if target_role_selection == AUTO_RECOMMEND_LABEL else target_role_selection
+    resume_caption = (
+        st.session_state.resume_filename
+        if has_resume_this_session
+        else "using cached skills from a previous session"
     )
+    st.caption(f"Evaluating: {target_role_selection}  •  Resume: {resume_caption}")
 
     recommendation = st.session_state.recommendation_result
 
-    if mode == "Automatic Recommendation":
-        if st.button("Generate Recommendation"):
-            if not user_has_stored_skills():
-                st.warning("Add or upload skills before requesting a recommendation.")
-                return
+    if st.button("Generate Recommendation"):
+        data = {"target_role": target_role} if target_role else {}
+        request_kwargs = {
+            "headers": get_auth_headers(),
+            "data": data,
+            "spinner_text": (
+                "Generating recommendation (first run may take a bit "
+                "longer while the embedding model loads)..."
+            ),
+            "timeout": 120,
+        }
+        if has_resume_this_session:
+            request_kwargs["files"] = {
+                "file": (
+                    st.session_state.resume_filename or "resume.pdf",
+                    st.session_state.resume_bytes,
+                    "application/pdf",
+                )
+            }
+        # else: omit "files" entirely -- no file part is sent at all, so the
+        # backend's run_pipeline_cached() takes its no-file branch and
+        # serves straight from this user's cached UserMetadata.
 
-            response = api_request(
-                "GET",
-                "/recommend/jobs",
-                headers=get_auth_headers(),
-                spinner_text="Generating recommendation...",
-                timeout=120,
-            )
+        response = api_request(
+            "POST",
+            "/agent/run-pipeline-cached",
+            **request_kwargs,
+        )
 
-            if response is not None and response.status_code == 200:
-                recommendations = response.json().get("recommended_roles", [])
-                if recommendations:
-                    recommendation = recommendations[0]
-                    st.session_state.recommendation_result = recommendation
-                else:
-                    st.session_state.recommendation_result = None
-                    st.info("No recommendations found yet.")
-            elif response is not None:
-                st.error(get_error_message(response, "Could not generate recommendation"))
-    else:
-        role_categories = load_available_roles()
-        if not role_categories:
-            st.warning("Could not load the list of available roles.")
-            return
-
-        selected_role_category = st.selectbox("Target role category", role_categories)
-
-        if st.button("Generate Recommendation"):
-            if not user_has_stored_skills():
-                st.warning("Add or upload skills before requesting a recommendation.")
-                return
-
-            response = api_request(
-                "POST",
-                "/recommend/custom-role",
-                json={"role_category": selected_role_category},
-                headers=get_auth_headers(),
-                spinner_text="Generating recommendation...",
-                timeout=120,
-            )
-
-            if response is not None and response.status_code == 200:
-                recommendation = response.json()
+        if response is not None and response.status_code == 200:
+            payload = response.json()
+            if payload.get("ranked_roles"):
+                recommendation = agent_pipeline_response_to_recommendation(payload)
+                recommendation["_target_role_selected"] = target_role is not None
                 st.session_state.recommendation_result = recommendation
-            elif response is not None:
-                st.error(get_error_message(response, "Could not generate recommendation"))
+            else:
+                st.session_state.recommendation_result = None
+                recommendation = None
+                st.info("No recommendations found for that role selection.")
+        elif response is not None:
+            st.error(get_error_message(response, "Could not generate recommendation"))
 
     if recommendation:
         recommendation["career_readiness_report"] = ""
         st.divider()
         display_recommendation(recommendation)
-        
+
         st.divider()
         with st.container(border=True):
-            st.subheader("AI Career Readiness Report")
-            placeholder = st.empty()
-            
-            with st.spinner("Generating your AI career report..."):
-                role = recommendation.get("role_category") or recommendation.get("role")
-                response = api_request(
-                    "GET",
-                    "/recommend/report",
-                    headers=get_auth_headers(),
-                    params={"role": role},
-                    timeout=120,
-                    spinner_text="",
-                )
-                
-                if response is not None and response.status_code == 200:
-                    career_readiness_report = response.json().get("career_readiness_report", "")
-                    with placeholder.container():
-                        report_html = f"""
-                        <div style="border-left: 4px solid #00bcd4; padding-left: 16px; color: #e0e0e0;">
-                            {career_readiness_report}
-                        </div>
-                        """
-                        st.markdown(report_html, unsafe_allow_html=True)
-                else:
-                    with placeholder.container():
-                        st.info("AI report unavailable")
+            is_ai_generated = recommendation.get("report_source") in ("groq", "ollama")
+            if is_ai_generated:
+                st.subheader("AI Career Readiness Report")
+            else:
+                st.subheader("Career Readiness Report")
+                st.caption("Generated from computed data (AI summary unavailable)")
+
+            report_html = f"""
+            <div style="border-left: 4px solid #00bcd4; padding-left: 16px; color: #e0e0e0;">
+                {recommendation.get('final_report', '')}
+            </div>
+            """
+            st.markdown(report_html, unsafe_allow_html=True)
 
 
 show_backend_connection_button()
@@ -705,9 +822,8 @@ else:
         page = st.radio(
             "Go to",
             [
-                "Profile & Resume Setup",
-                "Skill Management",
-                "Recommendation Dashboard",
+                "Onboarding",
+                "Recommendation",
             ],
             key="selected_page",
         )
@@ -726,9 +842,7 @@ else:
         if st.button("Logout"):
             logout_user()
 
-    if page == "Profile & Resume Setup":
-        show_profile_resume_setup()
-    elif page == "Skill Management":
-        show_skill_management()
-    elif page == "Recommendation Dashboard":
-        show_recommendation_dashboard()
+    if page == "Onboarding":
+        show_onboarding()
+    elif page == "Recommendation":
+        show_recommendation()
