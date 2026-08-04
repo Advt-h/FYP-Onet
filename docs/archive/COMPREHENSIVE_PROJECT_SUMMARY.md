@@ -1,5 +1,7 @@
 # Career Growth System — Comprehensive Project Summary
 
+> **ARCHIVED** — describes a pre-O*NET-migration version of this project (TF-IDF/LogReg era). Superseded by [../](../). Kept for historical reference only.
+
 ## 1. Project Name & Purpose
 
 **Project Name:** AI Career Guidance System / Career Growth System
