@@ -229,7 +229,15 @@ def run_sensitivity_sweep(cost_matrix: np.ndarray, source_weights: np.ndarray, t
     reg_01_diag = reg_results[0.1]["diagnostics"]
     reg_005_diag = reg_results[0.05]["diagnostics"]
     reg_002_diag = reg_results[0.02]["diagnostics"]
-    print("RECOMMENDED DEFAULTS: reg=0.1, tau=1.0")
+    # NOTE: This recommendation is scoped to this script's own num_iters=100 sweep
+    # budget and does NOT apply to the production pipeline, which uses
+    # reg=0.02, num_iters=1000 (see backend/app/ott/ for the locked config).
+    # At num_iters=500+, reg=0.02 converges for all occupations except one edge
+    # case (see test_recommender_ott_standalone.py and
+    # scripts/investigations/investigate_document_mgmt_convergence.py), which is
+    # why num_iters was raised to 1000 rather than reg being raised to 0.1.
+    # Do not treat "reg=0.1" below as contradicting the locked production default.
+    print("RECOMMENDED DEFAULTS: reg=0.1, tau=1.0 (for this 100-iter sweep only -- see comment above; production uses reg=0.02, num_iters=1000)")
     print(f"  - Convergence within the 100-iteration budget at tau=1.0: "
           f"reg=0.02 -> converged={reg_002_diag['converged']} ({reg_002_diag['iterations_run']} iters), "
           f"reg=0.05 -> converged={reg_005_diag['converged']} ({reg_005_diag['iterations_run']} iters), "
