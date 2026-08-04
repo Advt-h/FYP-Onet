@@ -10,7 +10,6 @@ import requests
 from sqlalchemy.orm import Session
 
 from app.embeddings.skill_cache import get_skill_embedding
-from app.ml.inference import predict_roles_from_skills
 from app.models.models import (
     RecommendationHistory,
     User,
