@@ -7,3 +7,4 @@ backend/career_growth.db
 .claude/ 
 __pycache__/ 
 *.pyc 
+*.db 
