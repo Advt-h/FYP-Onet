@@ -471,7 +471,7 @@ def generate_recommendations(db: Session, user: User) -> list[dict[str, Any]]:
 # Additive alongside the F1-based pipeline above (calculate_match_score,
 # build_recommendation, generate_recommendations) — not wired into it,
 # and not a replacement. See backend/app/ott/sinkhorn.py and
-# backend/app/ott/test_sinkhorn_standalone.py for the validated standalone
+# backend/tests/test_sinkhorn_standalone.py for the validated standalone
 # algorithm this reuses.
 
 
