@@ -1,4 +1,4 @@
-"""Fixed-sequence, single-agent orchestration layer.
+"""Fixed-sequence orchestration pipeline, not an agent.
 
 Wraps four existing, independently-tested stages — resume parsing,
 skill extraction/profiling, OTT-based skill-gap analysis and role
@@ -16,7 +16,7 @@ from functools import wraps
 import requests
 from sqlalchemy.orm import Session
 
-from app.agent.state import PipelineState, create_initial_state
+from app.pipeline.state import PipelineState, create_initial_state
 from app.models.models import User
 from app.services.job_scraper import scrape_jobs
 from app.services.recommender import (
@@ -91,7 +91,7 @@ class NoCachedResumeError(Exception):
     turns this into a 400 asking them to upload a resume first."""
 
 
-logger = logging.getLogger("app.agent.pipeline")
+logger = logging.getLogger("app.pipeline.pipeline")
 if not logger.handlers:
     _handler = logging.StreamHandler()
     _handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))

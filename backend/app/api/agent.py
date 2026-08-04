@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.agent.pipeline import NoCachedResumeError, run_pipeline, run_pipeline_cached
-from app.agent.state import PipelineState
+from app.pipeline.pipeline import NoCachedResumeError, run_pipeline, run_pipeline_cached
+from app.pipeline.state import PipelineState
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.models.models import User
