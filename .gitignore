@@ -5,3 +5,5 @@ __pycache__/
 backend/.env 
 backend/career_growth.db 
 .claude/ 
+__pycache__/ 
+*.pyc 
