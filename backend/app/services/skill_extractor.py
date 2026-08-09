@@ -11,7 +11,7 @@ from app.taxonomy.onet_loader import (
 # compared against UserMetadata.extractor_version to invalidate stale cached
 # skill lists (see needs_skill_reextraction() in user_metadata_service.py),
 # even when the same resume file is re-uploaded.
-EXTRACTOR_VERSION = 2
+EXTRACTOR_VERSION = 3
 
 FUZZY_THRESHOLD = 85
 FUZZY_MIN_TOKEN_LENGTH = 3
@@ -41,6 +41,87 @@ ALIAS_MAP: dict[str, str] = {
     "rest api": "representational state transfer api",
     "html5": "html",
     "css3": "css",
+
+    # AI/ML curated skill list additions (roadmap step 3 cross-check --
+    # see NOTES.md / conversation history). None of these have a matching
+    # FULL_VOCABULARY entry at all, so most map to themselves as a
+    # normalized canonical name rather than to an existing vocab entry that
+    # doesn't exist. True acronyms with a widely-recognized full name are
+    # expanded (cnn, etl, rag, rlhf); product/brand names that are always
+    # referred to by their short form even in official docs are not
+    # (onnx, tensorrt, opencv, mlops, langgraph, llamaindex).
+    "3d computer vision": "3d computer vision",
+    "agentic workflows": "agentic workflows",
+    "ai architecture": "ai architecture",
+    "bias detection": "bias detection",
+    "cloud platforms": "cloud platforms",
+    "cnn": "convolutional neural network",
+    "data analysis": "data analysis",
+    "data modeling": "data modeling",
+    "data preprocessing": "data preprocessing",
+    "data quality": "data quality",
+    "deep learning": "deep learning",
+    "distributed systems": "distributed systems",
+    "etl": "extract transform load",
+    "evaluation frameworks": "evaluation frameworks",
+    "fairness frameworks": "fairness frameworks",
+    "feature engineering": "feature engineering",
+    "feature store": "feature store",
+    "fine-tuning": "fine-tuning",
+    "image processing": "image processing",
+    "java": "java",
+    "langgraph": "langgraph",
+    "llamaindex": "llamaindex",
+    "machine learning algorithms": "machine learning algorithms",
+    "machine learning fundamentals": "machine learning fundamentals",
+    "mathematical modeling": "mathematical modeling",
+    "ml fundamentals": "machine learning fundamentals",  # consolidated with the entry above
+    "mlops": "mlops",
+    "model auditing": "model auditing",
+    "model evaluation": "model evaluation",
+    "model registry": "model registry",
+    "named entity recognition": "named entity recognition",
+    "neural networks": "neural networks",
+    "onnx": "onnx",
+    "opencv": "opencv",
+    "product roadmapping": "product roadmapping",
+    "prompt engineering": "prompt engineering",
+    "rag": "retrieval augmented generation",
+    "regulatory compliance": "regulatory compliance",
+    "research publications": "research publications",
+    "risk assessment": "risk assessment",
+    "rlhf": "reinforcement learning from human feedback",
+    "security architecture": "security architecture",
+    "sentiment analysis": "sentiment analysis",
+    "sql": "structured query language",
+    "stakeholder communication": "stakeholder communication",
+    "stakeholder management": "stakeholder management",
+    "statistical analysis": "statistical analysis",
+    "statistics": "statistics",
+    "system design": "system design",
+    "tensorrt": "tensorrt",
+    "text classification": "text classification",
+    "tokenization": "tokenization",
+    "tool calling": "tool calling",
+    # CAUTION: "transformers" is also common electrical/mechanical
+    # engineering terminology ("power transformers", "voltage
+    # transformers"), unrelated to the AI architecture. This alias fires on
+    # that literal word anywhere in resume text -- a real false-positive
+    # risk on non-AI/ML resumes, not just a naming nicety. Kept per the
+    # approved list; revisit if it causes bad matches in practice.
+    "transformers": "transformers",
+    "vector databases": "vector databases",
+
+    # Vendor-qualified aliases -- bare/common term -> the existing
+    # FULL_VOCABULARY entry, reusing what O*NET already has rather than
+    # creating a duplicate canonical name. (IBM Terraform's vendor label is
+    # O*NET's own data-quality issue -- Terraform is actually a HashiCorp
+    # product -- not corrected here.)
+    "spark": "apache spark",
+    "hadoop": "apache hadoop",
+    "kafka": "apache kafka",
+    "airflow": "apache airflow",
+    "terraform": "ibm terraform",
 }
 
 

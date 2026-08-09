@@ -1,0 +1,129 @@
+role_title,skill,tier,source_note
+AI Engineer,python,core,near-universal across all sources
+AI Engineer,pytorch,core,DataCamp; DataExpert
+AI Engineer,tensorflow,core,DataCamp; interviewkickstart
+AI Engineer,deep learning,core,DataCamp; wininlifeacademy
+AI Engineer,neural networks,core,DataCamp
+AI Engineer,mlops,core,DataExpert; wininlifeacademy
+AI Engineer,docker,core,DataExpert
+AI Engineer,kubernetes,core,DataExpert
+AI Engineer,aws,important,DataExpert (SageMaker)
+AI Engineer,rag,core,AIShippingLabs 1000-JD analysis; KORE1
+AI Engineer,vector databases,core,AIShippingLabs; MirrorCV (Pinecone/Weaviate/Milvus/Qdrant)
+AI Engineer,langchain,important,taggd; KORE1
+AI Engineer,prompt engineering,important,Morson; note: overhyped as standalone role but still a real skill
+AI Engineer,data preprocessing,important,DataCamp
+AI Engineer,cloud platforms,core,AIShippingLabs (near-half require backend+cloud)
+Machine Learning Engineer,python,core,near-universal
+Machine Learning Engineer,tensorflow,core,interviewkickstart; 365DataScience
+Machine Learning Engineer,pytorch,core,interviewkickstart; 365DataScience
+Machine Learning Engineer,scikit-learn,core,interviewkickstart
+Machine Learning Engineer,sql,core,365DataScience (26.1% of postings)
+Machine Learning Engineer,feature engineering,core,interviewkickstart
+Machine Learning Engineer,mlops,important,interviewkickstart
+Machine Learning Engineer,cloud platforms,core,365DataScience (Azure 19.1%)
+Machine Learning Engineer,docker,important,365DataScience (15.9%)
+Machine Learning Engineer,spark,important,365DataScience (16.3%); interviewguy
+Machine Learning Engineer,java,important,indeed; interviewguy
+Machine Learning Engineer,statistical analysis,important,365DataScience
+Machine Learning Engineer,data modeling,important,365DataScience
+LLM Engineer,python,core,agentmaestrojobs; ziprecruiter
+LLM Engineer,pytorch,core,agentmaestrojobs
+LLM Engineer,huggingface transformers,core,agentmaestrojobs; ziprecruiter
+LLM Engineer,langchain,core,agentmaestrojobs; taggd
+LLM Engineer,llamaindex,important,taggd; kore1
+LLM Engineer,rag,core,bluecoders; ayautomate (most-deployed pattern in 2026)
+LLM Engineer,vector databases,core,mirrorcv (Pinecone/Weaviate/pgvector); agentmaestrojobs
+LLM Engineer,fine-tuning,core,kdnuggets; bluecoders (LoRA/QLoRA)
+LLM Engineer,prompt engineering,important,kore1 (though "most oversold skill" per one source)
+LLM Engineer,rlhf,important,agentmaestrojobs; kore1 (RLHF/DPO)
+LLM Engineer,langgraph,important,bluecoders; kore1 (agent frameworks)
+LLM Engineer,evaluation frameworks,important,kore1 (RAGAS, G-Eval); kdnuggets (Ragas/Phoenix)
+LLM Engineer,tool calling,important,agentmaestrojobs; ayautomate
+MLOps Engineer,python,core,jobjob (non-negotiable)
+MLOps Engineer,docker,core,interviewkickstart
+MLOps Engineer,kubernetes,core,interviewkickstart; pluralsight (CKA cert)
+MLOps Engineer,mlflow,core,interviewkickstart
+MLOps Engineer,kubeflow,important,interviewkickstart
+MLOps Engineer,airflow,important,interviewkickstart
+MLOps Engineer,terraform,important,interviewkickstart; devsdata (IaC)
+MLOps Engineer,aws,core,interviewkickstart (SageMaker); pluralsight
+MLOps Engineer,ci/cd,important,devsdata; jobjob
+MLOps Engineer,spark,important,devsdata (big data tech)
+MLOps Engineer,model monitoring,important,expertia; secondtalent
+Machine Learning Research Scientist,python,core,ziprecruiter; velvetjobs
+Machine Learning Research Scientist,pytorch,core,glassdoor; ziprecruiter
+Machine Learning Research Scientist,tensorflow,core,velvetjobs
+Machine Learning Research Scientist,deep learning,core,glassdoor
+Machine Learning Research Scientist,statistics,core,indeed (probability theory, statistics)
+Machine Learning Research Scientist,mathematical modeling,core,indeed
+Machine Learning Research Scientist,research publications,core,ziprecruiter; glassdoor (PhD + publication record)
+Machine Learning Research Scientist,c++,important,velvetjobs
+Machine Learning Research Scientist,spark,important,velvetjobs (Spark/Hadoop stack)
+Machine Learning Research Scientist,hadoop,important,velvetjobs
+Computer Vision Engineer,python,core,upwork; secondtalent
+Computer Vision Engineer,opencv,core,indiaai
+Computer Vision Engineer,pytorch,core,secondtalent
+Computer Vision Engineer,tensorflow,core,upwork
+Computer Vision Engineer,cnn,core,secondtalent (Convolutional Neural Networks)
+Computer Vision Engineer,image processing,core,jobicy; kaplan
+Computer Vision Engineer,deep learning,core,secondtalent
+Computer Vision Engineer,c++,important,indiaai; velvetjobs
+Computer Vision Engineer,onnx,important,bluecoders (ONNX Runtime)
+Computer Vision Engineer,tensorrt,important,bluecoders
+Computer Vision Engineer,3d computer vision,important,indiaai
+NLP Engineer,python,core,resumeworded
+NLP Engineer,transformers,core,qureos (transformer-based models)
+NLP Engineer,pytorch,core,resumeworded
+NLP Engineer,tensorflow,core,resumeworded
+NLP Engineer,text classification,core,qureos; resumeworded
+NLP Engineer,named entity recognition,core,qureos; resumeworded
+NLP Engineer,sentiment analysis,important,resumeworded; theknowledgeacademy
+NLP Engineer,tokenization,important,qureos
+NLP Engineer,fine-tuning,core,qureos (transformer-based domain tasks)
+NLP Engineer,data preprocessing,important,edstellar
+AI Product Engineer,sql,core,interviewkickstart (AI PM skills)
+AI Product Engineer,python,core,paraform
+AI Product Engineer,product roadmapping,core,interviewkickstart
+AI Product Engineer,a/b testing,core,interviewkickstart; resources.rework
+AI Product Engineer,ml fundamentals,core,interviewkickstart; paraform
+AI Product Engineer,data analysis,core,interviewkickstart
+AI Product Engineer,prompt engineering,important,paraform
+AI Product Engineer,model evaluation,important,paraform
+AI Product Engineer,stakeholder management,important,secondtalent
+AI Solutions Architect,python,core,interviewguy (AI Architect JD)
+AI Solutions Architect,cloud platforms,core,interviewguy (AWS SageMaker/GCP AI/Azure ML)
+AI Solutions Architect,system design,core,resources.rework
+AI Solutions Architect,ai architecture,core,resources.rework; jobdescription.org
+AI Solutions Architect,machine learning algorithms,core,interviewguy
+AI Solutions Architect,rag,important,jobdescription.org (real-time RAG pipelines expected in 2026)
+AI Solutions Architect,agentic workflows,important,resources.rework; jobdescription.org
+AI Solutions Architect,security architecture,important,resources.rework
+ML Platform Engineer,kubernetes,core,interviewkickstart; artech
+ML Platform Engineer,docker,core,kore1
+ML Platform Engineer,python,core,devopsboys
+ML Platform Engineer,terraform,core,artech (IaC)
+ML Platform Engineer,cloud platforms,core,artech
+ML Platform Engineer,distributed systems,core,secondtalent (ML Infrastructure Engineer)
+ML Platform Engineer,ci/cd,important,artech
+ML Platform Engineer,go,important,sivaro (Kubernetes tooling)
+ML Platform Engineer,feature store,important,kore1
+ML Platform Engineer,model registry,important,kore1
+Data Engineer (AI/ML),sql,core,dataquest; 365DataScience pattern
+Data Engineer (AI/ML),python,core,dataquest
+Data Engineer (AI/ML),spark,core,dataquest
+Data Engineer (AI/ML),airflow,core,dataquest
+Data Engineer (AI/ML),etl,core,dataquest
+Data Engineer (AI/ML),cloud platforms,core,myworkdayjobs
+Data Engineer (AI/ML),kafka,important,dataexpert medium
+Data Engineer (AI/ML),vector databases,important,dataquest (RAG pipelines)
+Data Engineer (AI/ML),feature engineering,important,dataquest
+Data Engineer (AI/ML),data quality,important,myworkdayjobs
+AI Ethics Specialist,bias detection,core,vintti
+AI Ethics Specialist,risk assessment,core,yardstick; himalayas
+AI Ethics Specialist,data analysis,core,vintti
+AI Ethics Specialist,machine learning fundamentals,core,vintti
+AI Ethics Specialist,regulatory compliance,core,vintti; tealhq
+AI Ethics Specialist,fairness frameworks,important,himalayas
+AI Ethics Specialist,model auditing,important,accenture (Responsible AI)
+AI Ethics Specialist,stakeholder communication,important,yardstick
