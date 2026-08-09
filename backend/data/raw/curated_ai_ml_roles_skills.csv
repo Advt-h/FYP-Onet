@@ -38,7 +38,7 @@ LLM Engineer,fine-tuning,core,kdnuggets; bluecoders (LoRA/QLoRA)
 LLM Engineer,prompt engineering,important,kore1 (though "most oversold skill" per one source)
 LLM Engineer,rlhf,important,agentmaestrojobs; kore1 (RLHF/DPO)
 LLM Engineer,langgraph,important,bluecoders; kore1 (agent frameworks)
-LLM Engineer,evaluation frameworks,important,kore1 (RAGAS, G-Eval); kdnuggets (Ragas/Phoenix)
+LLM Engineer,evaluation frameworks,important,"kore1 (RAGAS, G-Eval); kdnuggets (Ragas/Phoenix)"
 LLM Engineer,tool calling,important,agentmaestrojobs; ayautomate
 MLOps Engineer,python,core,jobjob (non-negotiable)
 MLOps Engineer,docker,core,interviewkickstart
@@ -55,7 +55,7 @@ Machine Learning Research Scientist,python,core,ziprecruiter; velvetjobs
 Machine Learning Research Scientist,pytorch,core,glassdoor; ziprecruiter
 Machine Learning Research Scientist,tensorflow,core,velvetjobs
 Machine Learning Research Scientist,deep learning,core,glassdoor
-Machine Learning Research Scientist,statistics,core,indeed (probability theory, statistics)
+Machine Learning Research Scientist,statistics,core,"indeed (probability theory, statistics)"
 Machine Learning Research Scientist,mathematical modeling,core,indeed
 Machine Learning Research Scientist,research publications,core,ziprecruiter; glassdoor (PhD + publication record)
 Machine Learning Research Scientist,c++,important,velvetjobs
