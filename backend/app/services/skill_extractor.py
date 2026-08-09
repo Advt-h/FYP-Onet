@@ -110,6 +110,14 @@ def extract_skills(text: str) -> list[dict]:
                 "score": 100.0,
             }
 
+    # Known limitation, not a bug: some FULL_VOCABULARY entries are
+    # context-free generic English words (e.g. "diameter", "reduce") that
+    # match ordinary sentence usage unrelated to the actual skill/technology
+    # meaning, since this exact-match tier has no surrounding-context
+    # awareness. Potential future fix: a stopword/generic-noun exclusion
+    # list for FULL_VOCABULARY, similar to the existing STOPWORDS set --
+    # deferred until a validation pass across a broader resume sample scopes
+    # how many other generic-word vocabulary entries actually exist.
     for pattern, skill in _FULL_PATTERNS:
         if skill not in matches and pattern.search(normalized_text):
             matches[skill] = {
