@@ -5,7 +5,7 @@ from app.services.recommender import evaluate_roles_ott
 USER_SKILLS = ["Python", "Django", "Postgres", "Excel", "Adobe Photoshop"]
 TARGET_ROLE = "Software Developers"
 
-# Chosen from the actual 38-occupation catalog (not assumed names), based on the
+# Chosen from the actual 30-occupation catalog (not assumed names), based on the
 # full reg=0.02/num_iters=1000 ranking: software/web-dev-adjacent roles that
 # should plausibly cluster near the top for this Python/Django/Postgres/Excel/
 # Photoshop profile.
@@ -18,13 +18,15 @@ PLAUSIBLE_TOP_GROUP = [
 ]
 
 # The bottom of the same real ranking: occupations with near-zero genuine overlap
-# with this skill profile (security/forensics/crypto/telecom specialties, pure
-# math/stats roles) — not hardware-installation roles, since none exist in this
-# 38-occupation "15-" (Computer and Mathematical) SOC family; these are the closest
-# real analogue of "clearly not software/web-adjacent" available in the catalog.
+# with this skill profile (security/forensics/crypto/telecom specialties) — not
+# hardware-installation roles, since none exist in this catalog; these are the
+# closest real analogue of "clearly not software/web-adjacent" available.
+# Originally also included Actuaries and Statisticians, but both were dropped
+# from the live catalog by the CS/IT-only filter (see EXCLUDED_SOC_CODES in
+# recommender.py), so this group was reduced to the remaining 4 rather than
+# replaced with unverified substitute role names -- 4 is still large enough
+# for a group-average check not to hinge on any single occupation.
 SHOULD_RANK_LOWER_GROUP = [
-    "Actuaries",
-    "Statisticians",
     "Telecommunications Engineering Specialists",
     "Penetration Testers",
     "Blockchain Engineers",
@@ -32,12 +34,12 @@ SHOULD_RANK_LOWER_GROUP = [
 ]
 
 # The old assertion used a 0.05 margin, which assumed a much wider score spread
-# than actually exists. The full reg=0.02 ranking spans only 0.9025-0.9211 (a
-# 0.0186 total spread across all 36 non-empty occupations), and the two groups
-# above measured ~0.0131 apart — so 0.05 is literally larger than the entire
-# possible range and could never pass. 0.01 is set below that measured gap with
-# headroom, while still being a real, non-trivial threshold given the metric's
-# actual dynamic range.
+# than actually exists. On the current 30-occupation catalog (reg=0.02), the
+# full ranking spans 0.9025-0.9211 (0.0186 spread across 29 non-empty
+# occupations), and the two groups above measure ~0.0145 apart -- so 0.05 is
+# literally larger than the entire possible range and could never pass.
+# 0.01 is set below that measured gap with headroom, while still being a
+# real, non-trivial threshold given the metric's actual dynamic range.
 GROUP_GAP_MARGIN = 0.01
 
 

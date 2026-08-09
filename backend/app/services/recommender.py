@@ -35,6 +35,23 @@ ONET_CERTIFICATIONS_PATH = BASE_DIR / "data" / "processed" / "onet_certification
 
 ONET_ROLE_SOC_PREFIX = "15-"  # Computer and Mathematical Occupations family
 
+# Non-CS/IT occupations within the "15-" family -- math/stats/actuarial roles
+# that share the SOC prefix but aren't CS/IT roles this system should
+# recommend. Data Scientists and Business Intelligence Analysts (15-2051.00 /
+# 15-2051.01) deliberately stay IN despite sharing the 15-20xx sub-prefix
+# with several of these, which is why this is an explicit exclusion list
+# rather than a narrower prefix. Roadmap step 2 (CS/IT-only role catalog).
+EXCLUDED_SOC_CODES = frozenset({
+    "15-2011.00",  # Actuaries
+    "15-2021.00",  # Mathematicians
+    "15-2031.00",  # Operations Research Analysts
+    "15-2041.00",  # Statisticians
+    "15-2041.01",  # Biostatisticians
+    "15-2051.02",  # Clinical Data Managers
+    "15-2099.00",  # Mathematical Science Occupations, All Other
+    "15-2099.01",  # Bioinformatics Technicians
+})
+
 GENERIC_WORDS = {
     "and",
     "or",
@@ -81,7 +98,11 @@ def load_allowed_skills() -> set[str]:
 @lru_cache
 def load_role_catalog() -> dict[str, str]:
     soc_codes = get_occupations_by_soc_prefix(ONET_ROLE_SOC_PREFIX)
-    return {get_occupation_title(soc_code): soc_code for soc_code in soc_codes}
+    return {
+        get_occupation_title(soc_code): soc_code
+        for soc_code in soc_codes
+        if soc_code not in EXCLUDED_SOC_CODES
+    }
 
 
 def resolve_soc_code(role: str) -> str | None:
@@ -572,10 +593,13 @@ def evaluate_roles_ott(
     user_skill_names: list[str],
     target_role: str | None = None,
     # reg=0.02 chosen over 0.1/0.05 after sensitivity sweep: reg=0.1 produced
-    # near-flat readiness scores (0.0076 spread across 36 occupations) due to
-    # over-diffuse transport; reg=0.02 restores meaningful spread (0.0186) with
-    # clean convergence at num_iters=1000 (verified up to 2000 iters, worst-case
-    # occupation converged at iteration 501).
+    # near-flat readiness scores (0.0076 spread) due to over-diffuse transport;
+    # reg=0.02 restores meaningful spread (0.0186) with clean convergence at
+    # num_iters=1000 (verified up to 2000 iters, worst-case occupation
+    # converged at iteration 501). Measured against the pre-CS/IT-filter
+    # 38-occupation catalog (see EXCLUDED_SOC_CODES above) -- the qualitative
+    # reg choice still holds, but these exact spread numbers haven't been
+    # re-verified against the current 30-occupation catalog.
     reg: float = 0.02,
     tau: float = 1.0,
     num_iters: int = 1000,
