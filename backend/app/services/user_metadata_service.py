@@ -1,10 +1,22 @@
 import hashlib
+import inspect
+import json
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
 from app.models.models import UserMetadata
+from app.services.recommender import evaluate_roles_ott
 from app.services.skill_extractor import EXTRACTOR_VERSION
+
+# Read out of evaluate_roles_ott()'s own signature rather than hardcoding
+# reg/tau/num_iters here, so get_cache_status()'s dry-run check can't
+# silently drift from whatever the live pipeline actually uses.
+_ott_defaults = inspect.signature(evaluate_roles_ott).parameters
+_DEFAULT_OTT_REG = _ott_defaults["reg"].default
+_DEFAULT_OTT_TAU = _ott_defaults["tau"].default
+_DEFAULT_OTT_NUM_ITERS = _ott_defaults["num_iters"].default
 
 
 def get_or_create_metadata(db: Session, user_id: int) -> UserMetadata:
@@ -118,3 +130,69 @@ def save_ott_results(
     db.commit()
     db.refresh(metadata)
     return metadata
+
+
+@dataclass
+class CacheStatus:
+    """Framework-agnostic bundle of a user's resume/skills + OTT cache state
+    -- same fields the /debug/cache-state API response exposes, but plain
+    enough to be called from a future in-process tool (e.g. a ReAct loop
+    deciding whether to re-parse/recompute), not just HTTP handlers."""
+    resume_hash: str | None
+    extractor_version: int | None
+    skills_extracted_at: datetime | None
+    extracted_skills_populated: bool
+    extracted_skills_count: int | None
+    ott_results_populated: bool
+    ott_results_size_bytes: int | None
+    ott_computed_at: datetime | None
+    ott_reg: float | None
+    ott_tau: float | None
+    ott_num_iters: int | None
+    would_reextract_skills: bool
+    would_recompute_ott: bool
+
+
+def get_cache_status(db: Session, user_id: int) -> CacheStatus:
+    """Dry-run cache status for `user_id`: what's currently cached, and
+    whether re-extraction/recomputation would happen given the metadata's
+    own current values -- no side effects, reuses needs_skill_reextraction()/
+    needs_ott_recompute() exactly as-is."""
+    metadata = get_or_create_metadata(db, user_id)
+
+    ott_results_populated = metadata.ott_results is not None
+    ott_results_size_bytes = (
+        len(json.dumps(metadata.ott_results).encode("utf-8"))
+        if ott_results_populated
+        else None
+    )
+
+    extracted_skills_populated = metadata.extracted_skills is not None
+    extracted_skills_count = (
+        len(metadata.extracted_skills) if extracted_skills_populated else None
+    )
+
+    would_reextract_skills = needs_skill_reextraction(db, user_id, metadata.resume_hash)
+    would_recompute_ott = needs_ott_recompute(
+        db,
+        user_id,
+        current_reg=_DEFAULT_OTT_REG,
+        current_tau=_DEFAULT_OTT_TAU,
+        current_num_iters=_DEFAULT_OTT_NUM_ITERS,
+    )
+
+    return CacheStatus(
+        resume_hash=metadata.resume_hash,
+        extractor_version=metadata.extractor_version,
+        skills_extracted_at=metadata.skills_extracted_at,
+        extracted_skills_populated=extracted_skills_populated,
+        extracted_skills_count=extracted_skills_count,
+        ott_results_populated=ott_results_populated,
+        ott_results_size_bytes=ott_results_size_bytes,
+        ott_computed_at=metadata.ott_computed_at,
+        ott_reg=metadata.ott_reg,
+        ott_tau=metadata.ott_tau,
+        ott_num_iters=metadata.ott_num_iters,
+        would_reextract_skills=would_reextract_skills,
+        would_recompute_ott=would_recompute_ott,
+    )
