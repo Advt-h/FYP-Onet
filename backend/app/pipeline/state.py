@@ -48,6 +48,12 @@ class PipelineState(TypedDict):
     # dashboard's report endpoints.
     report_source: str
     stage_errors: dict[str, str]
+    # Per-iteration tool-call log from run_pipeline_react() (pipeline.py) --
+    # {iteration, tool_name, args, result_summary} per entry, empty for the
+    # non-agentic run_pipeline()/run_pipeline_cached() paths. Kept here (not
+    # a separate return value) so it rides along on the same PipelineState
+    # shape everything else already uses.
+    react_trace: list[dict]
 
 
 def create_initial_state(resume_pdf_bytes: bytes, target_role: str | None = None) -> PipelineState:
@@ -67,4 +73,5 @@ def create_initial_state(resume_pdf_bytes: bytes, target_role: str | None = None
         final_report="",
         report_source="",
         stage_errors={},
+        react_trace=[],
     )

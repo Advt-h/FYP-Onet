@@ -31,6 +31,7 @@ from app.services.resume_profile import ParsedResumeProfile, SkillMatch, build_r
 from app.services.section_detector import detect_sections
 from app.services.user_metadata_service import (
     compute_resume_hash,
+    get_cache_status,
     get_or_create_metadata,
     needs_ott_recompute,
     needs_skill_reextraction,
@@ -90,6 +91,14 @@ class NoCachedResumeError(Exception):
     """Raised by run_pipeline_cached() when no file is given and this user
     has no valid cached resume/skills yet to fall back on -- the API layer
     turns this into a 400 asking them to upload a resume first."""
+
+
+class MissingGroqApiKeyError(Exception):
+    """Raised by run_pipeline_react() before doing any work if GROQ_API_KEY
+    isn't set. The ReAct loop's tool-selection reasoning has no fallback
+    provider (unlike synthesize_report's Groq -> Ollama -> template chain --
+    that's a different, downstream decision), so it must fail clearly up
+    front rather than attempting to run and failing unpredictably mid-loop."""
 
 
 logger = logging.getLogger("app.pipeline.pipeline")
@@ -417,4 +426,330 @@ def run_pipeline_cached(
     state = _analyze_gaps_and_rank_roles_cached_tool(state, db, user)
     state = fetch_jobs_and_courses_tool(state)
     state = synthesize_report(state)
+    return state
+
+
+# --- ReAct orchestration loop (additive, alongside run_pipeline()/
+# run_pipeline_cached() above -- neither is modified or replaced) ---
+#
+# The LLM (Groq) may only decide WHICH of the 5 tools below to call next and
+# in what order -- genuine ReAct-style reasoning over pipeline state. It can
+# never influence skill matching, importance weights, OTT hyperparameters, or
+# anything inside the transport-plan computation. Every tool schema is
+# zero-parameter (no reg/tau/num_iters/target_role or any other field), and
+# _dispatch_react_tool() never parses or reads the model's tool-call
+# arguments for dispatch -- each handler below calls the existing stage
+# function(s) using only state/db/user from pipeline context. That is the
+# actual enforcement mechanism: there is no code path from "parsed LLM
+# tool-call arguments" to compute_readiness's evaluate_roles_ott() call, not
+# just an omitted schema field.
+
+REACT_MODEL = GROQ_MODEL
+
+REACT_SYSTEM_PROMPT = """You are the orchestration agent for an AI-based career growth pipeline.
+You do not parse resumes, extract skills, or compute role-readiness scores yourself -- \
+that work is done by existing, independently-tested tools. Your only job is to decide, \
+step by step, which tool to call next based on the results you've seen so far.
+
+Available tools:
+- check_cache_status: read-only. Tells you whether this user's extracted skills and \
+role-ranking results are already cached and valid, or would be recomputed. Good first move.
+- reparse_resume: parses the uploaded resume PDF into an extracted skill list. Needed \
+before compute_readiness if skills aren't already available/cached.
+- compute_readiness: ranks catalog roles against the user's currently extracted skills \
+using the system's fixed scoring engine. Takes no parameters -- the scoring algorithm and \
+its internal settings are not configurable by you. Requires skills to exist first.
+- fetch_market_data: fetches real job listings for the current top-ranked role. Requires \
+compute_readiness to have produced a ranking first.
+- generate_report: produces the final career fit report from whatever data is currently \
+available. Calling this tool ends the run -- only call it once you have a role ranking \
+(and ideally job listings), or if repeated attempts with the other tools haven't produced \
+one and you should finish with whatever is available rather than looping indefinitely.
+
+A sensible sequence is: check the cache, reparse the resume if needed, compute readiness, \
+optionally fetch market data, then generate the report -- but you decide based on what each \
+tool actually returns, not this suggestion alone. You have a limited number of steps. Do not \
+call the same tool again without a new reason to -- if a tool reports failure, either try a \
+different next step or move on to generate_report rather than retrying it repeatedly."""
+
+REACT_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "check_cache_status",
+            "description": (
+                "Read-only. Check whether this user's extracted skills and OTT role-ranking "
+                "results are already cached and valid, or would be recomputed. Use this to "
+                "decide whether reparse_resume/compute_readiness are necessary."
+            ),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "reparse_resume",
+            "description": (
+                "Parse the user's uploaded resume PDF into an extracted skill list. "
+                "Required before compute_readiness if skills aren't already available."
+            ),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "compute_readiness",
+            "description": (
+                "Rank catalog roles by career readiness against the user's currently "
+                "extracted skills, using the system's fixed optimal-transport scoring engine. "
+                "Takes no parameters -- the scoring algorithm is not configurable. Requires "
+                "skills to have been extracted first."
+            ),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fetch_market_data",
+            "description": (
+                "Fetch real job listings for the user's current top-ranked role. Requires "
+                "compute_readiness to have produced a ranking first."
+            ),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "generate_report",
+            "description": (
+                "Produce the final career fit report from whatever role-ranking, skill-gap, "
+                "and job-listing data is currently available. Calling this tool successfully "
+                "ends the run."
+            ),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+]
+
+
+def _call_groq_chat(messages: list[dict], api_key: str) -> dict:
+    """Single Groq chat-completions turn with tool-calling enabled. Returns
+    the raw assistant message dict (role/content/tool_calls) exactly as
+    Groq/OpenAI-compatible APIs shape it, so it can be appended straight back
+    onto `messages` for the next turn. parallel_tool_calls=False keeps this a
+    strictly one-tool-call-per-turn loop, matching run_pipeline_react()'s
+    single-tool-per-iteration bookkeeping."""
+    response = requests.post(
+        f"{GROQ_BASE_URL}/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={
+            "model": REACT_MODEL,
+            "messages": messages,
+            "tools": REACT_TOOLS,
+            "tool_choice": "auto",
+            "parallel_tool_calls": False,
+        },
+        timeout=GROQ_TIMEOUT,
+    )
+    response.raise_for_status()
+    return response.json()["choices"][0]["message"]
+
+
+def _react_check_cache_status(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    status = get_cache_status(db, user.id)
+    summary = (
+        f"resume_cached={status.resume_hash is not None}, "
+        f"extracted_skills_populated={status.extracted_skills_populated} "
+        f"(count={status.extracted_skills_count}), "
+        f"would_reextract_skills={status.would_reextract_skills}, "
+        f"ott_results_populated={status.ott_results_populated}, "
+        f"would_recompute_ott={status.would_recompute_ott}."
+    )
+    return state, summary
+
+
+def _react_reparse_resume(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    state = parse_resume_tool(state)
+    state = extract_and_profile_tool(state)
+
+    parse_error = state["stage_errors"].get("parse_resume")
+    profile_error = state["stage_errors"].get("extract_and_profile")
+    if parse_error or profile_error:
+        return state, f"reparse_resume failed: {parse_error or profile_error}"
+
+    resume_hash = compute_resume_hash(state["resume_pdf_bytes"])
+    save_extracted_skills(db, user.id, resume_hash, state["extracted_skills"])
+
+    skill_names = state["user_profile"].get("skill_names", [])
+    preview = ", ".join(skill_names[:15]) + ("..." if len(skill_names) > 15 else "")
+    return state, f"Parsed resume, extracted {len(skill_names)} skills: {preview}"
+
+
+def _react_compute_readiness(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    state = _analyze_gaps_and_rank_roles_cached_tool(state, db, user)
+
+    stage_error = state["stage_errors"].get("analyze_gaps_and_rank_roles")
+    if stage_error:
+        return state, f"compute_readiness failed: {stage_error}"
+
+    ranked_roles = state["ranked_roles"]
+    if not ranked_roles:
+        return state, "No roles could be ranked -- no extracted skills available yet, or no matching roles."
+
+    top = ranked_roles[0]
+    return state, (
+        f"Ranked {len(ranked_roles)} roles. Top: '{top['role']}' "
+        f"(readiness_score={top['readiness_score']:.4f}). "
+        f"{state['genuine_match_count']} genuinely matched skills, "
+        f"{len(state['missing_skills'])} missing skills identified."
+    )
+
+
+def _react_fetch_market_data(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    state = fetch_jobs_and_courses_tool(state)
+
+    stage_error = state["stage_errors"].get("fetch_jobs_and_courses")
+    if stage_error:
+        return state, f"fetch_market_data failed: {stage_error}"
+
+    top_role = state["ranked_roles"][0]["role"] if state["ranked_roles"] else None
+    return state, f"Found {len(state['recommended_jobs'])} job listing(s) for '{top_role}'." if top_role \
+        else "No top-ranked role available yet -- nothing to search job listings for."
+
+
+def _react_generate_report(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    state = synthesize_report(state)
+
+    stage_error = state["stage_errors"].get("synthesize_report")
+    if stage_error:
+        return state, f"generate_report failed: {stage_error}"
+
+    return state, f"Report generated via '{state['report_source']}' ({len(state['final_report'])} chars)."
+
+
+_REACT_TOOL_HANDLERS = {
+    "check_cache_status": _react_check_cache_status,
+    "reparse_resume": _react_reparse_resume,
+    "compute_readiness": _react_compute_readiness,
+    "fetch_market_data": _react_fetch_market_data,
+    "generate_report": _react_generate_report,
+}
+
+
+def _dispatch_react_tool(tool_name: str, state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    """Executes one ReAct tool call by name, using only pipeline-context
+    values (state/db/user) -- deliberately never reads the model's parsed
+    tool-call arguments, since every tool schema is zero-parameter and every
+    handler above ignores whatever the model sent. Mirrors @stage's
+    catch-and-record behavior for the (rare) handler that isn't itself
+    @stage-wrapped: an exception here is caught, recorded into
+    state["stage_errors"], and turned into an error string fed back to the
+    model instead of propagating and crashing the whole request."""
+    handler = _REACT_TOOL_HANDLERS.get(tool_name)
+    if handler is None:
+        return state, f"error: unknown tool '{tool_name}'"
+
+    try:
+        return handler(state, db, user)
+    except Exception as exc:
+        error_message = f"{type(exc).__name__}: {exc}"
+        state["stage_errors"][f"react:{tool_name}"] = error_message
+        logger.info("stage=react:%s status=failed error=%s", tool_name, error_message)
+        return state, f"error: tool '{tool_name}' failed -- {error_message}"
+
+
+def run_pipeline_react(
+    db: Session,
+    user: User,
+    resume_pdf_bytes: bytes,
+    target_role: str | None = None,
+    max_iterations: int = 8,
+) -> PipelineState:
+    """ReAct-style variant of run_pipeline_cached(): Groq decides which of
+    the 5 tools above to call next, based on tool results fed back into the
+    conversation, instead of the hardcoded stage order. See the module
+    comment above REACT_MODEL for the OTT-opacity guarantee this preserves.
+
+    Terminates when generate_report is called successfully, or after
+    max_iterations tool calls (default 8) -- whichever comes first. If the
+    cap is hit without a report, generate_report is force-called once on
+    whatever partial state exists, so this function always returns a
+    final_report (possibly a degraded one), never an empty-handed result.
+
+    Raises MissingGroqApiKeyError immediately, before any tool runs, if
+    GROQ_API_KEY isn't set -- there's no fallback provider for the loop's
+    own tool-selection reasoning."""
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        raise MissingGroqApiKeyError(
+            "GROQ_API_KEY is not set -- the ReAct loop requires Groq for its tool-selection "
+            "reasoning and has no fallback provider for that decision-making role."
+        )
+
+    state = create_initial_state(resume_pdf_bytes, target_role)
+    messages: list[dict] = [{"role": "system", "content": REACT_SYSTEM_PROMPT}]
+    report_generated = False
+
+    for iteration in range(1, max_iterations + 1):
+        try:
+            assistant_message = _call_groq_chat(messages, api_key)
+        except Exception as exc:
+            error_message = f"{type(exc).__name__}: {exc}"
+            state["stage_errors"]["react:groq_call"] = error_message
+            logger.info("stage=react_loop status=groq_call_failed iteration=%d error=%s", iteration, error_message)
+            break
+
+        messages.append(assistant_message)
+        tool_calls = assistant_message.get("tool_calls") or []
+
+        if not tool_calls:
+            # Model responded in plain text instead of calling a tool -- nudge
+            # it back toward tool use rather than silently ending the run here,
+            # since only generate_report is allowed to end it.
+            messages.append({
+                "role": "user",
+                "content": (
+                    "Please continue by calling one of the available tools. "
+                    "Call generate_report when you are ready to finish."
+                ),
+            })
+            continue
+
+        tool_call = tool_calls[0]
+        tool_name = tool_call["function"]["name"]
+        raw_arguments = tool_call["function"].get("arguments", "{}")
+
+        state, result_summary = _dispatch_react_tool(tool_name, state, db, user)
+
+        state["react_trace"].append({
+            "iteration": iteration,
+            "tool_name": tool_name,
+            "args": raw_arguments,
+            "result_summary": result_summary,
+        })
+
+        messages.append({
+            "role": "tool",
+            "tool_call_id": tool_call["id"],
+            "content": result_summary,
+        })
+
+        if tool_name == "generate_report" and not state["stage_errors"].get("synthesize_report"):
+            report_generated = True
+            break
+
+    if not report_generated:
+        logger.info("stage=react_loop status=max_iterations_or_error_reached forcing_generate_report")
+        state, result_summary = _dispatch_react_tool("generate_report", state, db, user)
+        state["react_trace"].append({
+            "iteration": len(state["react_trace"]) + 1,
+            "tool_name": "generate_report",
+            "args": "{}",
+            "result_summary": result_summary,
+            "forced": True,
+        })
+
     return state

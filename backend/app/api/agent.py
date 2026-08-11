@@ -1,7 +1,13 @@
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.pipeline.pipeline import NoCachedResumeError, run_pipeline, run_pipeline_cached
+from app.pipeline.pipeline import (
+    MissingGroqApiKeyError,
+    NoCachedResumeError,
+    run_pipeline,
+    run_pipeline_cached,
+    run_pipeline_react,
+)
 from app.pipeline.state import PipelineState
 from app.core.security import get_current_user
 from app.db.database import get_db
@@ -67,3 +73,36 @@ async def run_agent_pipeline_cached(
         )
 
     return _to_response(state)
+
+
+@router.post("/run-pipeline-react")
+async def run_agent_pipeline_react(
+    file: UploadFile = File(...),
+    target_role: str | None = Form(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """ReAct-style variant of /run-pipeline-cached: Groq decides which
+    pipeline stage to call next (and whether to skip one), instead of the
+    hardcoded stage order the other two endpoints use. Separate route, not a
+    replacement -- /run-pipeline and /run-pipeline-cached are unchanged and
+    remain the reliable fallback if this path misbehaves."""
+    if file.content_type != "application/pdf":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only PDF files are supported",
+        )
+
+    pdf_content = await file.read()
+
+    try:
+        state = run_pipeline_react(db, current_user, pdf_content, target_role or None)
+    except MissingGroqApiKeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        )
+
+    response = _to_response(state)
+    response["react_trace"] = state["react_trace"]
+    return response
