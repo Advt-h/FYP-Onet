@@ -17,6 +17,12 @@ from app.models.models import (
     UserSkill,
 )
 from app.ott.sinkhorn import build_importance_weighted_cost, compute_skill_gaps, sinkhorn_unbalanced
+from app.taxonomy.curated_roles import (
+    get_curated_role_skills,
+    get_curated_role_titles,
+    get_importance_weights_for_curated_role,
+    is_curated_role,
+)
 from app.taxonomy.onet_loader import (
     get_all_skill_vocabulary,
     get_importance_weights_for_skills,
@@ -96,26 +102,51 @@ def load_allowed_skills() -> set[str]:
 
 
 @lru_cache
-def load_role_catalog() -> dict[str, str]:
+def load_role_catalog() -> dict[str, str | None]:
+    """title -> soc_code for O*NET roles, or title -> None for curated roles
+    (curated roles have no soc_code -- is_curated_role()/get_curated_role_*()
+    are how downstream code should branch on source, not this value)."""
     soc_codes = get_occupations_by_soc_prefix(ONET_ROLE_SOC_PREFIX)
-    return {
+    catalog: dict[str, str | None] = {
         get_occupation_title(soc_code): soc_code
         for soc_code in soc_codes
         if soc_code not in EXCLUDED_SOC_CODES
     }
+    catalog.update({title: None for title in get_curated_role_titles()})
+    return catalog
 
 
 def resolve_soc_code(role: str) -> str | None:
+    """O*NET soc_code for `role`, or None if `role` doesn't resolve to an
+    O*NET entry (including when it resolves to a curated role, which has no
+    soc_code)."""
     role_catalog = load_role_catalog()
     if role in role_catalog:
         return role_catalog[role]
 
     role_lower = role.lower()
     for title, soc_code in role_catalog.items():
+        if soc_code is None:
+            continue
         if role_lower in title.lower() or title.lower() in role_lower:
             return soc_code
 
     return None
+
+
+def is_known_role(role: str) -> bool:
+    """True if `role` resolves to a catalog entry, O*NET or curated -- same
+    exact/partial title matching as resolve_soc_code(), but doesn't require
+    an O*NET soc_code, so curated roles count too."""
+    role_catalog = load_role_catalog()
+    if role in role_catalog:
+        return True
+
+    role_lower = role.lower()
+    return any(
+        role_lower in title.lower() or title.lower() in role_lower
+        for title in role_catalog
+    )
 
 
 @lru_cache
@@ -124,6 +155,9 @@ def _priority_skill_set() -> frozenset[str]:
 
 
 def get_required_skills_for_role(role: str) -> list[str]:
+    if is_curated_role(role):
+        return get_curated_role_skills(role)
+
     soc_code = resolve_soc_code(role)
     if soc_code is None:
         return []
@@ -151,7 +185,7 @@ def get_specific_roles_for_category(
 
     ranked_roles = []
     for title, sibling_soc in load_role_catalog().items():
-        if sibling_soc == soc_code or not sibling_soc.startswith(sibling_group):
+        if sibling_soc is None or sibling_soc == soc_code or not sibling_soc.startswith(sibling_group):
             continue
 
         role_skills = {
@@ -513,7 +547,7 @@ _TIMING_STAGE_LABELS = {
 
 def _evaluate_role_ott(
     role: str,
-    soc_code: str,
+    soc_code: str | None,
     user_skill_names: list[str],
     reg: float,
     tau: float,
@@ -526,9 +560,12 @@ def _evaluate_role_ott(
 
     stage_start = time.perf_counter()
     required_skills = get_required_skills_for_role(role)
-    importance_weights = (
-        get_importance_weights_for_skills(soc_code, required_skills) if required_skills else None
-    )
+    if not required_skills:
+        importance_weights = None
+    elif is_curated_role(role):
+        importance_weights = get_importance_weights_for_curated_role(role, required_skills)
+    else:
+        importance_weights = get_importance_weights_for_skills(soc_code, required_skills)
     record_stage("skills_lookup", time.perf_counter() - stage_start)
 
     if not required_skills:
@@ -606,10 +643,13 @@ def evaluate_roles_ott(
     verbose_timing: bool = False,
 ) -> list[dict]:
     if target_role is not None:
-        soc_code = resolve_soc_code(target_role)
-        if soc_code is None:
-            return []
-        roles_to_evaluate = [(target_role, soc_code)]
+        if is_curated_role(target_role):
+            roles_to_evaluate = [(target_role, None)]
+        else:
+            soc_code = resolve_soc_code(target_role)
+            if soc_code is None:
+                return []
+            roles_to_evaluate = [(target_role, soc_code)]
     else:
         roles_to_evaluate = list(load_role_catalog().items())
 

@@ -5,10 +5,13 @@ from app.services.recommender import evaluate_roles_ott
 USER_SKILLS = ["Python", "Django", "Postgres", "Excel", "Adobe Photoshop"]
 TARGET_ROLE = "Software Developers"
 
-# Chosen from the actual 30-occupation catalog (not assumed names), based on the
-# full reg=0.02/num_iters=1000 ranking: software/web-dev-adjacent roles that
-# should plausibly cluster near the top for this Python/Django/Postgres/Excel/
-# Photoshop profile.
+# Chosen from the actual 30-occupation O*NET catalog (not assumed names), based
+# on the full reg=0.02/num_iters=1000 ranking: software/web-dev-adjacent roles
+# that should plausibly cluster near the top for this Python/Django/Postgres/
+# Excel/Photoshop profile. The catalog now also includes 12 curated AI/ML
+# roles (42 total), but these two groups are still drawn only from the
+# original 30 O*NET roles, so the group-average gap check below is unaffected
+# by the curated roles being present in all_results.
 PLAUSIBLE_TOP_GROUP = [
     "Software Developers",
     "Web Developers",

@@ -24,7 +24,7 @@ from app.services.recommender import (
     evaluate_roles_ott,
     generate_career_readiness_report,
     get_ott_missing_skills_for_role,
-    resolve_soc_code,
+    is_known_role,
 )
 from app.services.resume_parser import extract_text_from_pdf
 from app.services.skill_extractor import extract_skills
@@ -213,9 +213,15 @@ def _analyze_gaps_and_rank_roles_cached_tool(state: PipelineState, db: Session, 
     target_role = state.get("target_role")
     if target_role:
         # Mirrors evaluate_roles_ott()'s own target_role behavior: an
-        # unresolvable name yields empty results, not an error.
-        soc_code = resolve_soc_code(target_role)
-        ranked_roles = [] if soc_code is None else [r for r in ranked_roles if r["role"] == target_role]
+        # unresolvable name yields empty results, not an error. Uses
+        # is_known_role() (not resolve_soc_code()) so curated roles --
+        # which have no soc_code -- don't get incorrectly treated as
+        # unresolvable.
+        ranked_roles = (
+            [r for r in ranked_roles if r["role"] == target_role]
+            if is_known_role(target_role)
+            else []
+        )
 
     return _populate_gap_analysis(state, skill_names, ranked_roles)
 
