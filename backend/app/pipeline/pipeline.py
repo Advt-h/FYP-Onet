@@ -27,7 +27,8 @@ from app.services.recommender import (
     is_known_role,
 )
 from app.services.resume_parser import extract_text_from_pdf
-from app.services.skill_extractor import extract_skills
+from app.services.resume_profile import ParsedResumeProfile, SkillMatch, build_resume_profile
+from app.services.section_detector import detect_sections
 from app.services.user_metadata_service import (
     compute_resume_hash,
     get_or_create_metadata,
@@ -146,9 +147,42 @@ def _build_user_profile(extracted_skills: list[dict]) -> dict:
     }
 
 
+def _flatten_profile_skills(profile: ParsedResumeProfile) -> list[dict]:
+    """Flattens every skill mention across the profile -- the SKILLS section
+    plus each EXPERIENCE/PROJECTS entry's own bullet-level matches -- into
+    one deduplicated list[dict] in extract_skills()'s original raw shape, so
+    _build_user_profile() and the UserMetadata.extracted_skills cache don't
+    need to change shape. On a name collision, the lowest tier (most
+    confident match method) wins, ties broken by higher score."""
+    all_matches: list[SkillMatch] = list(profile.skills)
+    for entry in profile.experience + profile.projects:
+        all_matches.extend(entry.skills)
+
+    best_by_skill: dict[str, SkillMatch] = {}
+    for match in all_matches:
+        current = best_by_skill.get(match.skill)
+        if current is None or (match.tier, -match.score) < (current.tier, -current.score):
+            best_by_skill[match.skill] = match
+
+    return [
+        {
+            "skill": match.skill,
+            "tier": match.tier,
+            "method": match.method,
+            "score": match.score,
+            "in_vocabulary": match.in_vocabulary,
+        }
+        for match in sorted(best_by_skill.values(), key=lambda m: m.skill)
+    ]
+
+
 @stage("extract_and_profile")
 def extract_and_profile_tool(state: PipelineState) -> PipelineState:
-    extracted_skills = extract_skills(state["raw_resume_text"])
+    blocks = detect_sections(state["resume_pdf_bytes"])
+    profile = build_resume_profile(blocks)
+    extracted_skills = _flatten_profile_skills(profile)
+
+    state["resume_profile"] = profile
     state["extracted_skills"] = extracted_skills
     state["user_profile"] = _build_user_profile(extracted_skills)
     return state

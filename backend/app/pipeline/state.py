@@ -1,5 +1,7 @@
 from typing import TypedDict
 
+from app.services.resume_profile import ParsedResumeProfile
+
 
 class PipelineState(TypedDict):
     # Input plumbing, not one of the requested result fields. It carries the
@@ -15,6 +17,12 @@ class PipelineState(TypedDict):
     raw_resume_text: str
     extracted_skills: list[dict]
     user_profile: dict
+    # Full section-aware parse (skills, experience/projects entries with
+    # per-bullet skills, raw education/certifications/unclassified text) --
+    # kept for a later stage (e.g. synthesize_report) that might want the
+    # richer structure. Not persisted anywhere; extracted_skills/user_profile
+    # (flattened from this) remain the only cached representation.
+    resume_profile: ParsedResumeProfile
     ranked_roles: list[dict]
     # Cost-ordered, fulfillment_threshold=0.90-filtered missing skills for
     # the top-ranked role (get_ott_missing_skills_for_role) -- the same
@@ -49,6 +57,7 @@ def create_initial_state(resume_pdf_bytes: bytes, target_role: str | None = None
         raw_resume_text="",
         extracted_skills=[],
         user_profile={},
+        resume_profile=ParsedResumeProfile(),
         ranked_roles=[],
         missing_skills=[],
         genuine_match_count=0,
