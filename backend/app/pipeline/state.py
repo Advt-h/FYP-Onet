@@ -25,8 +25,7 @@ class PipelineState(TypedDict):
     resume_profile: ParsedResumeProfile
     ranked_roles: list[dict]
     # Cost-ordered, fulfillment_threshold=0.90-filtered missing skills for
-    # the top-ranked role (get_ott_missing_skills_for_role) -- the same
-    # function the dashboard's /recommend/ott-roles uses. This, not
+    # the top-ranked role (get_ott_missing_skills_for_role). This, not
     # _raw_skill_gaps, is what a real skill-gap consumer should read.
     missing_skills: list[dict]
     # Count of required skills genuinely matched by one close, dominant

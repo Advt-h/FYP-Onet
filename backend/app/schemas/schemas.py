@@ -65,25 +65,6 @@ class ProjectResponse(ProjectCreate):
     created_at: datetime
 
 
-class RecommendationResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    user_id: int
-    recommended_role: str
-    specific_roles: list[str] = []
-    match_score: float | None = None
-    missing_skills: list[str] = []
-    recommended_courses: list[str] = []
-    recommended_projects: list[str] = []
-    recommended_certifications: list[str] = []
-    created_at: datetime
-
-
-class CustomRoleRequest(BaseModel):
-    role_category: str
-
-
 class OttReportRequest(BaseModel):
     role: str
     readiness_score: float

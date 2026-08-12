@@ -8,7 +8,6 @@ import streamlit as st
 BACKEND_URL = "http://127.0.0.1:8000"
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TECHNICAL_SKILLS_PATH = PROJECT_ROOT / "backend" / "data" / "processed" / "technical_skills.csv"
-AUTO_RECOMMEND_LABEL = "Auto-recommend (all roles)"
 
 
 st.set_page_config(
@@ -41,7 +40,7 @@ if "resume_filename" not in st.session_state:
     st.session_state.resume_filename = None
 
 if "target_role_selection" not in st.session_state:
-    st.session_state.target_role_selection = AUTO_RECOMMEND_LABEL
+    st.session_state.target_role_selection = None
 
 
 def get_auth_headers():
@@ -476,16 +475,17 @@ def show_onboarding():
     _render_skill_management_section()
 
     st.divider()
-    st.subheader("Target Role (optional)")
-    st.caption(
-        "Choose a specific role to evaluate on the Recommendation page, or "
-        "leave this on auto-recommend to rank all catalog roles."
-    )
+    st.subheader("Target Role")
+    st.caption("Choose the role to evaluate your skills against on the Recommendation page.")
     role_categories = load_available_roles()
-    options = [AUTO_RECOMMEND_LABEL] + role_categories
-    current_selection = st.session_state.get("target_role_selection", AUTO_RECOMMEND_LABEL)
-    default_index = options.index(current_selection) if current_selection in options else 0
-    selected = st.selectbox("Target role", options, index=default_index)
+    current_selection = st.session_state.get("target_role_selection")
+    default_index = role_categories.index(current_selection) if current_selection in role_categories else None
+    selected = st.selectbox(
+        "Target role",
+        role_categories,
+        index=default_index,
+        placeholder="Select a role...",
+    )
     st.session_state.target_role_selection = selected
 
     st.divider()
@@ -581,7 +581,6 @@ def get_recommendation_track(recommendation):
 def display_recommendation(recommendation):
     role_category = get_recommendation_track(recommendation)
     match_score = format_match_score(recommendation.get("match_score"))
-    specific_roles = recommendation.get("specific_roles", [])[:3]
     missing_skills = recommendation.get("missing_skills", [])
     recommended_courses = recommendation.get("recommended_courses", [])
     recommended_projects = recommendation.get("recommended_projects", [])
@@ -613,27 +612,13 @@ def display_recommendation(recommendation):
             )
             if is_ott:
                 st.caption(
-                    "Relative ranking across all evaluated roles -- not an "
-                    "absolute readiness percentage."
+                    "Optimal-transport fit score for this role, based on your "
+                    "extracted skills -- not an absolute readiness percentage."
                 )
                 matched = recommendation.get("_ott_matched_count")
                 required = recommendation.get("_ott_required_count")
                 if matched is not None and required is not None:
                     st.write(f"**{matched} of {required}** required skills directly matched")
-
-    # Top Suggested Roles only makes sense when the pipeline evaluated all
-    # roles and has other candidates to compare against -- when a specific
-    # target_role was picked, only that one role was evaluated, so there's
-    # nothing else to list here.
-    if not recommendation.get("_target_role_selected", False):
-        st.divider()
-        with st.container(border=True):
-            st.subheader("Top Suggested Roles")
-            if specific_roles:
-                for role in specific_roles:
-                    st.write(f"• {role}")
-            else:
-                st.info("No suggested roles found.")
 
     st.divider()
     with st.container(border=True):
@@ -678,14 +663,12 @@ def display_recommendation(recommendation):
 def agent_pipeline_response_to_recommendation(data):
     ranked_roles = data.get("ranked_roles") or []
     top = ranked_roles[0] if ranked_roles else {}
-    other_roles = [entry["role"] for entry in ranked_roles[1:]]
     missing_skills = [gap["skill"] for gap in (data.get("missing_skills") or [])[:10]]
     required_count = len(data.get("_raw_skill_gaps") or []) or None
 
     return {
         "role": top.get("role"),
         "match_score": top.get("readiness_score"),
-        "specific_roles": other_roles,
         "missing_skills": missing_skills,
         "recommended_courses": [],
         "recommended_projects": [],
@@ -733,19 +716,22 @@ def show_recommendation():
         st.warning("Upload your resume on the Onboarding page first.")
         return
 
-    target_role_selection = st.session_state.get("target_role_selection", AUTO_RECOMMEND_LABEL)
-    target_role = None if target_role_selection == AUTO_RECOMMEND_LABEL else target_role_selection
+    target_role = st.session_state.get("target_role_selection")
+    if not target_role:
+        st.warning("Choose a target role on the Onboarding page first.")
+        return
+
     resume_caption = (
         st.session_state.resume_filename
         if has_resume_this_session
         else "using cached skills from a previous session"
     )
-    st.caption(f"Evaluating: {target_role_selection}  •  Resume: {resume_caption}")
+    st.caption(f"Evaluating: {target_role}  •  Resume: {resume_caption}")
 
     recommendation = st.session_state.recommendation_result
 
     if st.button("Generate Recommendation"):
-        data = {"target_role": target_role} if target_role else {}
+        data = {"target_role": target_role}
         request_kwargs = {
             "headers": get_auth_headers(),
             "data": data,
@@ -777,7 +763,6 @@ def show_recommendation():
             payload = response.json()
             if payload.get("ranked_roles"):
                 recommendation = agent_pipeline_response_to_recommendation(payload)
-                recommendation["_target_role_selected"] = target_role is not None
                 st.session_state.recommendation_result = recommendation
             else:
                 st.session_state.recommendation_result = None

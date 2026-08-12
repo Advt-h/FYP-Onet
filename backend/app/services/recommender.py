@@ -1,21 +1,13 @@
-import csv
 import time
 from functools import lru_cache
-from pathlib import Path
 from typing import Any
 
 import numpy as np
-import pandas as pd
 import requests
 from sqlalchemy.orm import Session
 
 from app.embeddings.skill_cache import get_skill_embedding
-from app.models.models import (
-    RecommendationHistory,
-    User,
-    UserProfileMemory,
-    UserSkill,
-)
+from app.models.models import User, UserSkill
 from app.ott.sinkhorn import build_importance_weighted_cost, compute_skill_gaps, sinkhorn_unbalanced
 from app.taxonomy.curated_roles import (
     get_curated_role_skills,
@@ -24,7 +16,6 @@ from app.taxonomy.curated_roles import (
     is_curated_role,
 )
 from app.taxonomy.onet_loader import (
-    get_all_skill_vocabulary,
     get_importance_weights_for_skills,
     get_occupation_skill_vocabulary,
     get_occupation_title,
@@ -32,12 +23,6 @@ from app.taxonomy.onet_loader import (
     get_priority_skill_vocabulary,
 )
 
-
-BASE_DIR = Path(__file__).resolve().parents[2]
-# Hand-seeded certifications per O*NET occupation — O*NET itself has no
-# certification data, so this is a small standalone mapping, not derived
-# from any O*NET source file.
-ONET_CERTIFICATIONS_PATH = BASE_DIR / "data" / "processed" / "onet_certifications.csv"
 
 ONET_ROLE_SOC_PREFIX = "15-"  # Computer and Mathematical Occupations family
 
@@ -57,49 +42,6 @@ EXCLUDED_SOC_CODES = frozenset({
     "15-2099.00",  # Mathematical Science Occupations, All Other
     "15-2099.01",  # Bioinformatics Technicians
 })
-
-GENERIC_WORDS = {
-    "and",
-    "or",
-    "team",
-    "project",
-    "strategy",
-    "design",
-    "management",
-    "system",
-    "process",
-    "analysis",
-    "architecture",
-    "experience",
-    "knowledge",
-    "development",
-    "engineering",
-}
-
-
-def normalize_text(value: Any) -> str:
-    return str(value or "").strip()
-
-
-def normalize_skill(value: Any) -> str:
-    text = normalize_text(value).lower()
-    text = text.replace("(", " ").replace(")", " ")
-    text = " ".join(
-        token
-        for token in text.split()
-        if len(token) >= 3 and token not in GENERIC_WORDS
-    )
-    return text.strip()
-
-
-@lru_cache
-def load_allowed_skills() -> set[str]:
-    return {
-        skill
-        for skill in (normalize_skill(name) for name in get_all_skill_vocabulary())
-        if skill
-    }
-
 
 @lru_cache
 def load_role_catalog() -> dict[str, str | None]:
@@ -168,139 +110,6 @@ def get_required_skills_for_role(role: str) -> list[str]:
     return priority_subset if priority_subset else occupation_skills
 
 
-def get_specific_roles_for_category(
-    role: str,
-    user_skill_names: list[str],
-) -> list[str]:
-    soc_code = resolve_soc_code(role)
-    if soc_code is None:
-        return []
-
-    sibling_group = soc_code[:4]  # O*NET SOC minor group, e.g. "15-1"
-    user_skills = {
-        normalize_skill(skill)
-        for skill in user_skill_names
-        if normalize_skill(skill)
-    }
-
-    ranked_roles = []
-    for title, sibling_soc in load_role_catalog().items():
-        if sibling_soc is None or sibling_soc == soc_code or not sibling_soc.startswith(sibling_group):
-            continue
-
-        role_skills = {
-            normalize_skill(skill)
-            for skill in get_occupation_skill_vocabulary(sibling_soc)
-            if normalize_skill(skill)
-        }
-        match_score = len(role_skills & user_skills) / len(role_skills) if role_skills else 0.0
-        ranked_roles.append((title, match_score))
-
-    ranked_roles.sort(key=lambda item: item[1], reverse=True)
-    return [title for title, _ in ranked_roles[:3]]
-
-
-@lru_cache
-def load_certifications_dataset() -> pd.DataFrame:
-    df = pd.read_csv(
-        ONET_CERTIFICATIONS_PATH,
-        encoding="utf-8-sig",
-        encoding_errors="replace",
-    ).fillna("")
-
-    required_columns = {"soc_code", "occupation_title", "certification_name"}
-    missing_columns = required_columns - set(df.columns)
-    if missing_columns:
-        missing = ", ".join(sorted(missing_columns))
-        raise ValueError(f"Certifications dataset is missing required columns: {missing}")
-
-    return df
-
-
-@lru_cache
-def load_mapping_rows(path: Path) -> tuple[dict[str, str], ...]:
-    if not path.exists() or path.stat().st_size == 0:
-        return ()
-
-    with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as file:
-        sample = file.read(2048)
-        file.seek(0)
-        try:
-            dialect = csv.Sniffer().sniff(sample, delimiters=",\t")
-        except csv.Error:
-            dialect = csv.excel
-
-        reader = csv.DictReader(file, dialect=dialect)
-        if not reader.fieldnames:
-            return ()
-
-        return tuple(dict(row) for row in reader)
-
-
-def map_items_for_skills(path: Path, missing_skills: list[str]) -> list[dict[str, str]]:
-    rows = load_mapping_rows(path)
-    if not rows or not missing_skills:
-        return []
-
-    normalized_missing = [skill.lower() for skill in missing_skills]
-    matches = []
-    seen = set()
-
-    for row in rows:
-        searchable_text = " ".join(normalize_text(value).lower() for value in row.values())
-        if not any(skill in searchable_text for skill in normalized_missing):
-            continue
-
-        row_key = tuple(sorted(row.items()))
-        if row_key in seen:
-            continue
-
-        seen.add(row_key)
-        matches.append(row)
-        if len(matches) >= 5:
-            break
-
-    return matches
-
-
-def get_certifications_for_role(role: str) -> list[str]:
-    df = load_certifications_dataset()
-    role_rows = df[df["occupation_title"].str.lower() == role.lower()]
-
-    certifications = []
-    seen = set()
-    for value in role_rows["certification_name"]:
-        normalized = value.strip().lower()
-        if not normalized or normalized in seen:
-            continue
-        seen.add(normalized)
-        certifications.append(value.strip())
-        if len(certifications) >= 5:
-            break
-
-    return certifications
-
-
-def calculate_match_score(user_skills: set[str], required_skills: list[str]) -> dict[str, float]:
-    required = {normalize_skill(skill) for skill in required_skills}
-    matched = required & user_skills
-
-    matched_count = len(matched)
-    required_count = len(required)
-
-    precision = matched_count / len(user_skills) if user_skills else 0
-    recall = matched_count / required_count if required_count else 0
-    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0
-
-    return {
-        "match_score": round(f1, 4),
-        "matched_count": matched_count,
-        "required_count": required_count,
-        "precision": round(precision, 4),
-        "recall": round(recall, 4),
-    }
-
-
 def get_user_skill_names(db: Session, user: User) -> list[str]:
     stored_skills = (
         db.query(UserSkill)
@@ -333,10 +142,11 @@ def generate_career_readiness_report(
     top_missing_skills = ", ".join(missing_skills[:5]) if missing_skills else "advanced skills"
     top_user_skills = ", ".join(user_skill_names[:5]) if user_skill_names else "basic skills"
     # None (the default) means the caller has no job-scraping context at all
-    # (/recommend/report, /recommend/ott-report) -- leave the report exactly
-    # as it was before job_listings existed. Only a real call site that
-    # scraped jobs this run (pipeline.py) passes a list (possibly empty),
-    # which is when the honest list-or-"none found" line should appear.
+    # (/recommend/ott-report, or the relocated F1 baseline's
+    # build_recommendation) -- leave the report exactly as it was before
+    # job_listings existed. Only a real call site that scraped jobs this run
+    # (pipeline.py) passes a list (possibly empty), which is when the honest
+    # list-or-"none found" line should appear.
     job_listings_line = (
         _format_job_listings_line(job_listings) if job_listings is not None else ""
     )
@@ -384,150 +194,13 @@ The missing skills you need are: {top_missing_skills}.
         return {"report": fallback_report, "is_ai_generated": False}
 
 
-def build_recommendation(
-    role: str,
-    user_skill_names: list[str],
-) -> dict[str, Any]:
-    normalized_user_skills = {
-        normalize_skill(skill)
-        for skill in user_skill_names
-        if normalize_skill(skill)
-    }
-    required_skills = get_required_skills_for_role(role)
-    filtered_role_skills = [
-        skill
-        for skill in required_skills
-        if normalize_skill(skill) in load_allowed_skills()
-    ]
-    missing_skills = [
-        skill
-        for skill in filtered_role_skills
-        if normalize_skill(skill) not in normalized_user_skills
-    ]
-    score_result = calculate_match_score(normalized_user_skills, filtered_role_skills)
-    match_score = score_result["match_score"]
-    print(f"filtered_role_skill_count={len(filtered_role_skills)}")
-    print(f"matched_skill_count={score_result['matched_count']}")
-    print(f"final_match_score={match_score}")
-    # TODO: integrate Coursera dataset for course recommendations
-    recommended_courses = []
-    # TODO: integrate GitHub skill-to-project dataset for project recommendations
-    recommended_projects = []
-    recommended_certifications = get_certifications_for_role(role)
-    report_result = generate_career_readiness_report(role, match_score, missing_skills, user_skill_names)
-
-    return {
-        "role": role,
-        "specific_roles": get_specific_roles_for_category(role, user_skill_names),
-        "match_score": match_score,
-        "missing_skills": missing_skills,
-        "recommended_courses": recommended_courses,
-        "recommended_projects": recommended_projects,
-        "recommended_certifications": recommended_certifications,
-        "career_readiness_report": report_result["report"],
-        "is_ai_generated": report_result["is_ai_generated"],
-    }
-
-
-def save_recommendation(
-    db: Session,
-    user_id: int,
-    recommendation: dict[str, Any],
-) -> None:
-    db.add(
-        RecommendationHistory(
-            user_id=user_id,
-            recommended_role=recommendation["role"],
-            match_score=recommendation["match_score"],
-            missing_skills=recommendation["missing_skills"],
-            recommended_courses=recommendation["recommended_courses"],
-            recommended_projects=recommendation["recommended_projects"],
-            recommended_certifications=recommendation["recommended_certifications"],
-        )
-    )
-
-
-def generate_custom_role_recommendation(
-    db: Session,
-    user: User,
-    role_category: str,
-) -> dict[str, Any]:
-    role = normalize_text(role_category)
-    user_skill_names = get_user_skill_names(db, user)
-    recommendation = build_recommendation(role, user_skill_names)
-    response = {"role_category": role, **{k: v for k, v in recommendation.items() if k != "role"}}
-
-    save_recommendation(db, user.id, recommendation)
-    db.add(
-        UserProfileMemory(
-            user_id=user.id,
-            memory_type="custom_role_recommendation",
-            content=f"Generated custom recommendation for {role}",
-            source="recommender",
-            metadata_json=response,
-        )
-    )
-    db.commit()
-
-    return response
-
-
-def generate_recommendations(db: Session, user: User) -> list[dict[str, Any]]:
-    user_skill_names = get_user_skill_names(db, user)
-    normalized_user_skills = {
-        normalize_skill(skill)
-        for skill in user_skill_names
-        if normalize_skill(skill)
-    }
-
-    all_roles = list(load_role_catalog().keys())
-
-    # Step 1 — score all roles without Mistral (fast)
-    scored = []
-    for role in all_roles:
-        required_skills = get_required_skills_for_role(role)
-        filtered_role_skills = [
-            skill for skill in required_skills
-            if normalize_skill(skill) in load_allowed_skills()
-        ]
-        missing_skills = [
-            skill for skill in filtered_role_skills
-            if normalize_skill(skill) not in normalized_user_skills
-        ]
-        match_score = calculate_match_score(normalized_user_skills, filtered_role_skills)["match_score"]
-        scored.append((role, match_score, missing_skills))
-
-    # Step 2 — pick top 3 by match score
-    scored.sort(key=lambda x: x[1], reverse=True)
-    top_3 = scored[:3]
-
-    # Step 3 — build full recommendations only for top 3 (1 Mistral call each)
-    recommendations = []
-    for role, match_score, missing_skills in top_3:
-        recommendation = build_recommendation(role, user_skill_names)
-        recommendations.append(recommendation)
-        save_recommendation(db, user.id, recommendation)
-
-    db.add(
-        UserProfileMemory(
-            user_id=user.id,
-            memory_type="recommendation",
-            content=f"Generated {len(recommendations)} role recommendations",
-            source="recommender",
-            metadata_json={"recommendations": recommendations},
-        )
-    )
-    db.commit()
-
-    return recommendations
-
-
 # --- OTT (optimal-transport-based) evaluation path ---
-# Additive alongside the F1-based pipeline above (calculate_match_score,
-# build_recommendation, generate_recommendations) — not wired into it,
-# and not a replacement. See backend/app/ott/sinkhorn.py and
-# backend/tests/test_sinkhorn_standalone.py for the validated standalone
-# algorithm this reuses.
+# The F1-based baseline (calculate_match_score, build_recommendation,
+# generate_recommendations) that used to live alongside this has been
+# relocated to backend/research/f1_baseline.py -- kept there as the paper's
+# F1 benchmark comparison, no longer wired into any live route. See
+# backend/app/ott/sinkhorn.py and backend/tests/test_sinkhorn_standalone.py
+# for the validated standalone algorithm this reuses.
 
 
 def _cosine_distance_matrix(source_embeddings: np.ndarray, target_embeddings: np.ndarray) -> np.ndarray:

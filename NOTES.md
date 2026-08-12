@@ -45,3 +45,11 @@ Confirmed examples from a real resume (Resume_Sisir_Elec.pdf, "Avionics Engineer
 Confirmed via a diagnostic comparing `extract_skills()` run on the full non-segmented EXPERIENCE blob vs. the Stage 2 segmented entry body in isolation — `diameter` and `reduce` appeared identically in both, ruling out Stage 2 section/entry segmentation as the cause. Pre-existing `skill_extractor.py` behavior.
 
 Potential future fix: a stopword/generic-noun exclusion list for `FULL_VOCABULARY`, similar to the existing `STOPWORDS` set. Deferred until a validation pass across a broader resume sample scopes how many other generic-word vocabulary entries actually exist.
+
+## Known issues / deferred items (Step 1, Aug 2026)
+
+- **Stale OTT report narration**: The fallback report template and Groq/Ollama prompts in `recommender.py`/`pipeline.py` still use comparative language ("ranking ahead of the other roles evaluated for you") left over from multi-role scoring. Needs rewriting to reflect single-role skill-gap framing. Belongs with Step 7/8 (recommendation layer), not Step 1 cleanup — left untouched deliberately.
+
+- **Orphaned `/recommend/ott-report` route**: Not called anywhere in the live frontend flow, which gets its report via `/agent/run-pipeline-cached` → `synthesize_report()` in `pipeline.py` instead. Not broken, just unreached — predates that consolidation. Decide fate (delete vs. repurpose) later, possibly during Step 6/7 OTT split work.
+
+- **F1 baseline as a future comparison endpoint**: `backend/research/f1_baseline.py` (moved here in Step 1) is intact and callable but not wired to any route. Future idea: expose it via a hidden/internal endpoint (not in product UI) for live OTT-vs-F1 comparison, or alternatively just call it from a standalone script for generating paper benchmark figures/tables — decide which when the need arises. Candidate for Step 6 (OTT split) or its own small step. Not yet scheduled.

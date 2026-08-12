@@ -24,7 +24,6 @@ from app.services.recommender import (
     evaluate_roles_ott,
     generate_career_readiness_report,
     get_ott_missing_skills_for_role,
-    is_known_role,
 )
 from app.services.resume_parser import extract_text_from_pdf
 from app.services.resume_profile import ParsedResumeProfile, SkillMatch, build_resume_profile
@@ -215,7 +214,7 @@ def _populate_gap_analysis(state: PipelineState, skill_names: list[str], ranked_
     # dashboard used to expose before it was fixed to use the two functions
     # below instead.
     state["_raw_skill_gaps"] = ranked_roles[0]["skill_gaps"]
-    # Same functions, same thresholds as /recommend/ott-roles: cost-ordered,
+    # get_ott_missing_skills_for_role/count_genuine_skill_matches: cost-ordered,
     # fulfillment_threshold=0.90-filtered missing skills, and a genuine
     # dominant-close-match count -- not the raw, undifferentiated gap list.
     state["missing_skills"] = get_ott_missing_skills_for_role(top_role, skill_names)
@@ -234,11 +233,13 @@ def analyze_gaps_and_rank_roles_tool(state: PipelineState) -> PipelineState:
 
 
 def _get_cached_or_fresh_ott_ranking(db: Session, user: User, skill_names: list[str]) -> list[dict]:
-    """Always caches/reuses the FULL 38-role ranking (never a target_role-
-    narrowed one), so a later single-role request can be served by filtering
-    this cached list instead of forcing a recompute. Reuses the existing,
-    previously-unwired needs_ott_recompute()/save_ott_results() functions
-    from user_metadata_service.py as-is."""
+    """Full-catalog OTT ranking, cached against this user's UserMetadata.
+    Only used for the no-target_role case (e.g. run_pipeline()'s uncached
+    path, or future catalog-wide research use) -- the product's single-role
+    flow scores just the requested role directly instead, via
+    evaluate_roles_ott(target_role=...) in the caller below. Reuses the
+    existing, previously-unwired needs_ott_recompute()/save_ott_results()
+    functions from user_metadata_service.py as-is."""
     if needs_ott_recompute(db, user.id, OTT_REG, OTT_TAU, OTT_NUM_ITERS):
         ranked_roles = evaluate_roles_ott(skill_names, reg=OTT_REG, tau=OTT_TAU, num_iters=OTT_NUM_ITERS)
         save_ott_results(db, user.id, ranked_roles, OTT_REG, OTT_TAU, OTT_NUM_ITERS)
@@ -251,20 +252,17 @@ def _get_cached_or_fresh_ott_ranking(db: Session, user: User, skill_names: list[
 @stage("analyze_gaps_and_rank_roles")
 def _analyze_gaps_and_rank_roles_cached_tool(state: PipelineState, db: Session, user: User) -> PipelineState:
     skill_names = state["user_profile"].get("skill_names", [])
-    ranked_roles = _get_cached_or_fresh_ott_ranking(db, user, skill_names)
-
     target_role = state.get("target_role")
+
     if target_role:
-        # Mirrors evaluate_roles_ott()'s own target_role behavior: an
-        # unresolvable name yields empty results, not an error. Uses
-        # is_known_role() (not resolve_soc_code()) so curated roles --
-        # which have no soc_code -- don't get incorrectly treated as
-        # unresolvable.
-        ranked_roles = (
-            [r for r in ranked_roles if r["role"] == target_role]
-            if is_known_role(target_role)
-            else []
+        # Score only the requested role -- evaluate_roles_ott() already
+        # returns [] for an unresolvable target_role, so no separate
+        # validity check is needed here.
+        ranked_roles = evaluate_roles_ott(
+            skill_names, target_role=target_role, reg=OTT_REG, tau=OTT_TAU, num_iters=OTT_NUM_ITERS
         )
+    else:
+        ranked_roles = _get_cached_or_fresh_ott_ranking(db, user, skill_names)
 
     return _populate_gap_analysis(state, skill_names, ranked_roles)
 
@@ -274,9 +272,10 @@ def fetch_jobs_and_courses_tool(state: PipelineState) -> PipelineState:
     top_role = state["ranked_roles"][0]["role"] if state["ranked_roles"] else None
     state["recommended_jobs"] = scrape_jobs(top_role) if top_role else []
 
-    # No real course-recommendation function exists yet — recommender.py's
-    # build_recommendation() only ever returns recommended_courses=[] itself
-    # (a TODO for a future Coursera dataset), so there is nothing to wrap.
+    # No real course-recommendation function exists yet -- the F1 baseline's
+    # build_recommendation() (backend/research/f1_baseline.py) only ever
+    # returns recommended_courses=[] itself (a TODO for a future Coursera
+    # dataset), so there is nothing to wrap.
     state["recommended_courses"] = []
     return state
 
