@@ -400,6 +400,12 @@ def show_onboarding():
             "Preferred location",
             value=profile.get("preferred_location") or "",
         )
+        github_username = st.text_input(
+            "GitHub username (optional)",
+            value=profile.get("github_username") or "",
+            help="Public repos, languages, and README content will be used to "
+                 "supplement skills found in your resume.",
+        )
         submitted = st.form_submit_button("Save Profile")
 
     if submitted:
@@ -415,6 +421,7 @@ def show_onboarding():
             "career_goal": career_goal or None,
             "preferred_roles": roles,
             "preferred_location": preferred_location or None,
+            "github_username": github_username.strip() or None,
         }
 
         response = api_request(

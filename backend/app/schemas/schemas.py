@@ -26,6 +26,7 @@ class ProfileCreate(BaseModel):
     career_goal: str | None = None
     preferred_roles: list[str] = []
     preferred_location: str | None = None
+    github_username: str | None = None
 
 
 class ProfileResponse(ProfileCreate):

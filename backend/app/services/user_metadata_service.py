@@ -2,7 +2,7 @@ import hashlib
 import inspect
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -39,6 +39,7 @@ def save_profile_fields(
     career_goal: str | None,
     preferred_roles: str | None,
     preferred_location: str | None,
+    github_username: str | None = None,
 ) -> UserMetadata:
     metadata = get_or_create_metadata(db, user_id)
     metadata.name = name
@@ -47,6 +48,7 @@ def save_profile_fields(
     metadata.career_goal = career_goal
     metadata.preferred_roles = preferred_roles
     metadata.preferred_location = preferred_location
+    metadata.github_username = github_username
 
     db.commit()
     db.refresh(metadata)
@@ -132,6 +134,65 @@ def save_extracted_education(
     """
     metadata = get_or_create_metadata(db, user_id)
     metadata.extracted_education = education
+
+    db.commit()
+    db.refresh(metadata)
+    return metadata
+
+
+# A user's GitHub profile can change (new repos, edited READMEs, new commits)
+# without any action in this app, unlike a resume -- there's no equivalent of
+# a file hash to key invalidation off. 24h balances staleness against not
+# burning API budget/latency on every pipeline run; force=True (an explicit
+# user-triggered refresh) bypasses it. Chosen based on how often a GitHub
+# profile realistically changes in ways that matter for skill inference
+# (rarely multiple times a day) against the real API cost of re-fetching
+# (see github_client.py's docstring for the rate-limit math).
+GITHUB_CACHE_TTL = timedelta(hours=24)
+
+
+def needs_github_refetch(
+    db: Session,
+    user_id: int,
+    username: str,
+    force: bool = False,
+) -> bool:
+    if force:
+        return True
+
+    metadata = get_or_create_metadata(db, user_id)
+    if metadata.github_username != username:
+        return True
+    if metadata.extracted_github_skills is None or metadata.github_data_fetched_at is None:
+        return True
+
+    fetched_at = metadata.github_data_fetched_at
+    if fetched_at.tzinfo is None:
+        fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - fetched_at > GITHUB_CACHE_TTL
+
+
+def save_github_skills(
+    db: Session,
+    user_id: int,
+    username: str,
+    skills: list,
+) -> UserMetadata:
+    """Persists GitHub-derived skill matches (repo names + primary languages
+    + README text, each run through extract_skills_with_skillner() and
+    tagged source="github" -- see github_client.py and
+    pipeline.py's _merge_skill_sources()) to
+    UserMetadata.extracted_github_skills.
+
+    Deliberately separate from extracted_skills (resume-only) -- see the
+    column's own comment in models.py for why. Callers merge this with
+    extracted_skills at read time to build the single unified skill profile
+    the rest of the pipeline (and OTT scoring) actually consumes.
+    """
+    metadata = get_or_create_metadata(db, user_id)
+    metadata.github_username = username
+    metadata.extracted_github_skills = skills
+    metadata.github_data_fetched_at = datetime.now(timezone.utc)
 
     db.commit()
     db.refresh(metadata)

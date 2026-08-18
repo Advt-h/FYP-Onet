@@ -6,9 +6,11 @@ from app.models.models import User
 from app.services.user_metadata_service import (
     compute_resume_hash,
     get_or_create_metadata,
+    needs_github_refetch,
     needs_ott_recompute,
     needs_skill_reextraction,
     save_extracted_skills,
+    save_github_skills,
     save_ott_results,
     save_profile_fields,
 )
@@ -112,6 +114,36 @@ def main() -> None:
     print(f"needs_ott_recompute() with DIFFERENT reg ({different_reg} instead of {reg}): {third_ott_check}")
     assert third_ott_check is True, "Expected True when reg differs from what produced the cached results"
     print("  -> PASSED (True, cache correctly invalidated by changed params)\n")
+
+    print("=" * 70)
+    print("4. GitHub skills caching: needs_github_refetch()")
+    print("=" * 70)
+
+    first_gh_check = needs_github_refetch(db, user_id, "octocat")
+    print(f"needs_github_refetch() before anything is cached: {first_gh_check}")
+    assert first_gh_check is True, "Expected True with no cached GitHub data"
+    print("  -> PASSED (True, as expected)\n")
+
+    fake_github_skills = [
+        {"skill": "html", "tier": 4, "method": "skillner", "score": 100.0, "in_vocabulary": False, "source": "github"},
+    ]
+    save_github_skills(db, user_id, "octocat", fake_github_skills)
+    print(f"Saved extracted_github_skills for username='octocat': {fake_github_skills}")
+
+    second_gh_check = needs_github_refetch(db, user_id, "octocat")
+    print(f"needs_github_refetch() with SAME username, fresh cache: {second_gh_check}")
+    assert second_gh_check is False, "Expected False when username is unchanged and TTL hasn't elapsed"
+    print("  -> PASSED (False, cache hit as expected)\n")
+
+    third_gh_check = needs_github_refetch(db, user_id, "a-different-user")
+    print(f"needs_github_refetch() with a DIFFERENT username: {third_gh_check}")
+    assert third_gh_check is True, "Expected True when the username changed"
+    print("  -> PASSED (True, cache correctly invalidated by username change)\n")
+
+    fourth_gh_check = needs_github_refetch(db, user_id, "octocat", force=True)
+    print(f"needs_github_refetch() with force=True (explicit refresh): {fourth_gh_check}")
+    assert fourth_gh_check is True, "Expected True when force=True regardless of cache state"
+    print("  -> PASSED (True, explicit refresh bypasses the cache as expected)\n")
 
     print("=" * 70)
     print("SUMMARY: all checks passed")

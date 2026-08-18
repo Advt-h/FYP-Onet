@@ -83,6 +83,7 @@ def create_or_update_profile(
         career_goal=profile_in.career_goal,
         preferred_roles=", ".join(profile_in.preferred_roles),
         preferred_location=profile_in.preferred_location,
+        github_username=profile_in.github_username,
     )
 
     return profile

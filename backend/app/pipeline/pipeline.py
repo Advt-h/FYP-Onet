@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.pipeline.state import PipelineState, create_initial_state
 from app.models.models import User
+from app.services.github_client import fetch_github_skill_text
 from app.services.job_scraper import scrape_jobs
 from app.services.recommender import (
     count_genuine_skill_matches,
@@ -29,15 +30,18 @@ from app.services.recommender import (
 from app.services.resume_parser import extract_text_from_pdf
 from app.services.resume_profile import ParsedResumeProfile, SkillMatch, build_resume_profile
 from app.services.section_detector import detect_sections
+from app.services.skill_extractor import extract_skills_with_skillner
 from app.services.user_metadata_service import (
     compute_resume_hash,
     get_cache_status,
     get_or_create_metadata,
+    needs_github_refetch,
     needs_ott_recompute,
     needs_skill_reextraction,
     save_extracted_certifications,
     save_extracted_education,
     save_extracted_skills,
+    save_github_skills,
     save_ott_results,
 )
 
@@ -182,9 +186,57 @@ def _flatten_profile_skills(profile: ParsedResumeProfile) -> list[dict]:
             "method": match.method,
             "score": match.score,
             "in_vocabulary": match.in_vocabulary,
+            # Everything ParsedResumeProfile.skills/experience/projects ever
+            # holds is resume-derived by construction -- tagged here, the one
+            # place all of it already gets flattened to plain dicts, rather
+            # than threading a source param through skill_extractor.py's
+            # functions (Step 2's already-shipped signatures stay untouched).
+            "source": "resume",
         }
         for match in sorted(best_by_skill.values(), key=lambda m: m.skill)
     ]
+
+
+def _extract_github_skills(username: str) -> list[dict]:
+    """Runs each of GitHub's three text signals (repo names, primary
+    languages, cleaned READMEs -- see github_client.py) through the same
+    extract_skills_with_skillner() used for resume text, tags every match
+    source="github", and merges the three signals' results together (all
+    already "github"-sourced, so this reuses _merge_skill_sources() on
+    itself). No new skill-matching path -- same tiers (0-4), same ALIAS_MAP/
+    SkillNER merge, only the input text and the source tag differ."""
+    text_by_signal = fetch_github_skill_text(username)
+
+    per_signal_matches = []
+    for text in text_by_signal.values():
+        if not text.strip():
+            continue
+        matches = extract_skills_with_skillner(text)
+        for match in matches:
+            match["source"] = "github"
+        per_signal_matches.append(matches)
+
+    return _merge_skill_sources(*per_signal_matches)
+
+
+def _merge_skill_sources(*skill_lists: list[dict]) -> list[dict]:
+    """Combines multiple already-tagged skill lists (e.g. resume-derived +
+    GitHub-derived) into the single unified profile the rest of the pipeline
+    (and OTT scoring) consumes -- not two parallel stores a downstream
+    consumer would need to know about. Keeps the most confident (lowest
+    tier, tie-broken by higher score) match per skill name regardless of
+    which list produced it: tier encodes match confidence/method, not
+    provenance, so a GitHub-sourced tier-0 alias hit can legitimately outrank
+    a resume-sourced tier-3 fuzzy hit for the same skill name. `source` is
+    preserved on whichever match wins, for future UI/provenance use."""
+    best_by_skill: dict[str, dict] = {}
+    for skills in skill_lists:
+        for match in skills:
+            current = best_by_skill.get(match["skill"])
+            if current is None or (match["tier"], -match["score"]) < (current["tier"], -current["score"]):
+                best_by_skill[match["skill"]] = match
+
+    return sorted(best_by_skill.values(), key=lambda m: m["skill"])
 
 
 def _flatten_profile_education(profile: ParsedResumeProfile) -> list[dict]:
@@ -207,6 +259,36 @@ def extract_and_profile_tool(state: PipelineState) -> PipelineState:
     state["extracted_certifications"] = profile.certifications
     state["extracted_education"] = _flatten_profile_education(profile)
     state["user_profile"] = _build_user_profile(extracted_skills)
+    return state
+
+
+@stage("enrich_with_github_skills")
+def enrich_with_github_skills_tool(
+    state: PipelineState, db: Session, user: User, force_github_refresh: bool = False
+) -> PipelineState:
+    """Cached-path only (needs db/user for the github_username lookup and
+    the TTL cache -- mirrors _analyze_gaps_and_rank_roles_cached_tool's own
+    db/user-taking variant vs. the plain, uncached stage functions above).
+    A no-op if the user hasn't set a GitHub username -- state is left
+    exactly as extract_and_profile_tool() produced it.
+
+    Merges GitHub-derived skills into state["extracted_skills"]/
+    ["user_profile"] in place, so every downstream stage (OTT scoring
+    included) sees one unified profile without needing to know GitHub was
+    ever involved -- not a second, parallel skill store."""
+    metadata = get_or_create_metadata(db, user.id)
+    username = metadata.github_username
+    if not username:
+        return state
+
+    if needs_github_refetch(db, user.id, username, force=force_github_refresh):
+        github_skills = _extract_github_skills(username)
+        save_github_skills(db, user.id, username, github_skills)
+    else:
+        github_skills = metadata.extracted_github_skills or []
+
+    state["extracted_skills"] = _merge_skill_sources(state["extracted_skills"], github_skills)
+    state["user_profile"] = _build_user_profile(state["extracted_skills"])
     return state
 
 
@@ -442,6 +524,13 @@ def run_pipeline_cached(
             state["extracted_education"] = metadata.extracted_education or []
             state["user_profile"] = _build_user_profile(state["extracted_skills"])
 
+    # After state["extracted_skills"] is finalized as resume-only data (every
+    # branch above lands here) -- merges in GitHub-derived skills if the user
+    # has set a username, a no-op otherwise. Deliberately outside the
+    # if/else above rather than duplicated into each branch, since it applies
+    # uniformly regardless of which resume-caching path was taken.
+    state = enrich_with_github_skills_tool(state, db, user)
+
     state = _analyze_gaps_and_rank_roles_cached_tool(state, db, user)
     state = fetch_jobs_and_courses_tool(state)
     state = synthesize_report(state)
@@ -603,6 +692,10 @@ def _react_reparse_resume(state: PipelineState, db: Session, user: User) -> tupl
     save_extracted_skills(db, user.id, resume_hash, state["extracted_skills"])
     save_extracted_certifications(db, user.id, state["extracted_certifications"])
     save_extracted_education(db, user.id, state["extracted_education"])
+
+    # After the resume-only save above -- merges in GitHub-derived skills if
+    # the user has set a username, same as run_pipeline_cached().
+    state = enrich_with_github_skills_tool(state, db, user)
 
     skill_names = state["user_profile"].get("skill_names", [])
     preview = ", ".join(skill_names[:15]) + ("..." if len(skill_names) > 15 else "")

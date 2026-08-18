@@ -50,6 +50,7 @@ class UserProfile(Base):
     career_goal = Column(Text, nullable=True)
     preferred_roles = Column(JSON, nullable=True)
     preferred_location = Column(String, nullable=True)
+    github_username = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(
         DateTime(timezone=True),
@@ -130,6 +131,10 @@ class UserMetadata(Base):
     career_goal = Column(Text, nullable=True)
     preferred_roles = Column(String, nullable=True)
     preferred_location = Column(String, nullable=True)
+    # Manually-typed, same category as education/career_goal above -- just
+    # the username, not resume/GitHub-derived data itself (that's
+    # extracted_github_skills below). See save_profile_fields().
+    github_username = Column(String, nullable=True)
 
     # Resume/skills cache
     resume_hash = Column(String, nullable=True)
@@ -150,6 +155,19 @@ class UserMetadata(Base):
     # to resume parsing), this is resume-derived -- see save_profile_fields()
     # vs. save_extracted_education() in user_metadata_service.py.
     extracted_education = Column(JSON, nullable=True)
+
+    # GitHub-derived skills cache. Deliberately its OWN raw cache, separate
+    # from extracted_skills above -- extracted_skills stays resume-only
+    # (Step 2/3's existing resume-hash-based invalidation is untouched), and
+    # GitHub's own results get merged into the pipeline's single unified
+    # skill profile at read time (see _merge_skill_sources() in pipeline.py).
+    # This keeps the two sources' independent invalidation triggers (resume
+    # re-upload vs. GitHub TTL/re-fetch) from being entangled into one
+    # column that would need recomputing whenever either one changes.
+    # NULL = never fetched, [] = fetched and nothing extracted -- same
+    # nullable-JSON convention as extracted_skills.
+    extracted_github_skills = Column(JSON, nullable=True)
+    github_data_fetched_at = Column(DateTime(timezone=True), nullable=True)
 
     # OTT cache
     ott_results = Column(JSON, nullable=True)
