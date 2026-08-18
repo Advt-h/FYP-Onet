@@ -136,6 +136,12 @@ class UserMetadata(Base):
     extracted_skills = Column(JSON, nullable=True)
     skills_extracted_at = Column(DateTime(timezone=True), nullable=True)
     extractor_version = Column(Integer, nullable=True)
+    # NULL = never extracted, [] = extracted and none found -- same
+    # nullable-JSON convention as extracted_skills above. Not yet written by
+    # anything live (see save_extracted_certifications() in
+    # user_metadata_service.py for why); the column exists so extraction and
+    # persistence ship together once the write path is unblocked.
+    extracted_certifications = Column(JSON, nullable=True)
 
     # OTT cache
     ott_results = Column(JSON, nullable=True)

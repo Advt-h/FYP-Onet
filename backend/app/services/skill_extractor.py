@@ -7,11 +7,16 @@ from app.taxonomy.onet_loader import (
     get_priority_skill_vocabulary,
 )
 
-# Bump this any time extract_skills()'s matching logic changes -- it's
-# compared against UserMetadata.extractor_version to invalidate stale cached
-# skill lists (see needs_skill_reextraction() in user_metadata_service.py),
-# even when the same resume file is re-uploaded.
-EXTRACTOR_VERSION = 3
+# Bump this any time extract_skills()'s matching logic changes, OR any time
+# something else that runs in the same extract_and_profile_tool() pass
+# changes (e.g. certification_extractor.py) -- it's compared against
+# UserMetadata.extractor_version to invalidate the whole cached
+# resume-derived bundle (see needs_skill_reextraction() in
+# user_metadata_service.py), even when the same resume file is re-uploaded.
+# Bumped 3->4 when certification extraction was added: certifications and
+# skills are always extracted together in one pass, so they share this one
+# version gate rather than each having their own.
+EXTRACTOR_VERSION = 4
 
 FUZZY_THRESHOLD = 85
 FUZZY_MIN_TOKEN_LENGTH = 3

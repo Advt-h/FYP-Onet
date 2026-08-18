@@ -30,7 +30,7 @@ def print_profile(profile: ParsedResumeProfile) -> None:
         print_entry(i, entry)
 
     print(f"\n  education: {len(profile.education)} (structured extraction not yet built)")
-    print(f"  certifications: {len(profile.certifications)} (structured extraction not yet built)")
+    print(f"  certifications: {len(profile.certifications)} -> {[c for c in profile.certifications]}")
 
     print()
     print_raw_preview("education_raw", profile.education_raw)

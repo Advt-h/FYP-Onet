@@ -37,10 +37,16 @@ SHOULD_RANK_LOWER_GROUP = [
 ]
 
 # The old assertion used a 0.05 margin, which assumed a much wider score spread
-# than actually exists. On the current 30-occupation catalog (reg=0.02), the
-# full ranking spans 0.9025-0.9211 (0.0186 spread across 29 non-empty
-# occupations), and the two groups above measure ~0.0145 apart -- so 0.05 is
-# literally larger than the entire possible range and could never pass.
+# than actually exists. The 0.9025-0.9211 (0.0186 spread across 29 non-empty
+# occupations) figure this comment originally cited is stale -- it was measured
+# on the 30-occupation catalog, before the 12 curated AI/ML roles were added
+# (30 -> 42 total). On the current 42-role catalog (reg=0.02, num_iters=1000),
+# the full ranking spans 0.8575-0.9211 (0.0635 spread across 41 non-empty
+# occupations) -- wider, as expected from a bigger, more varied catalog, not
+# from any change in the scoring itself. The group-gap figure below is NOT
+# stale -- ~0.0145 apart still holds exactly on the current catalog (confirmed
+# post numpy 2.4.4->1.26.4 downgrade, Step 2 cert extraction) -- so 0.05 is
+# still literally larger than the entire possible range and could never pass.
 # 0.01 is set below that measured gap with headroom, while still being a
 # real, non-trivial threshold given the metric's actual dynamic range.
 GROUP_GAP_MARGIN = 0.01

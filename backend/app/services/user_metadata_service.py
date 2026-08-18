@@ -83,6 +83,32 @@ def save_extracted_skills(
     return metadata
 
 
+def save_extracted_certifications(
+    db: Session,
+    user_id: int,
+    certifications: list,
+) -> UserMetadata:
+    """Persists resume-derived certifications (en_cv_info_extr NER, see
+    certification_extractor.py) to UserMetadata.extracted_certifications.
+
+    TODO(cert-extraction-rollout): not called anywhere yet. Wiring this into
+    pipeline.py's save call sites (alongside save_extracted_skills()) is
+    intentionally gated on manually spot-checking extraction output against
+    a real cert-bearing resume fixture -- the model's own eval puts its
+    CERTIFICATION-label F1 at ~0.53, well below its headline ~82 average
+    across all entity types, so this needs real-data validation (false
+    positives AND false negatives) before the write path goes live. Until
+    then, extraction runs (state["extracted_certifications"] is populated)
+    but nothing persists it.
+    """
+    metadata = get_or_create_metadata(db, user_id)
+    metadata.extracted_certifications = certifications
+
+    db.commit()
+    db.refresh(metadata)
+    return metadata
+
+
 def needs_ott_recompute(
     db: Session,
     user_id: int,

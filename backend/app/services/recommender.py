@@ -304,12 +304,22 @@ def evaluate_roles_ott(
     target_role: str | None = None,
     # reg=0.02 chosen over 0.1/0.05 after sensitivity sweep: reg=0.1 produced
     # near-flat readiness scores (0.0076 spread) due to over-diffuse transport;
-    # reg=0.02 restores meaningful spread (0.0186) with clean convergence at
+    # reg=0.02 restores meaningful spread with clean convergence at
     # num_iters=1000 (verified up to 2000 iters, worst-case occupation
     # converged at iteration 501). Measured against the pre-CS/IT-filter
     # 38-occupation catalog (see EXCLUDED_SOC_CODES above) -- the qualitative
-    # reg choice still holds, but these exact spread numbers haven't been
-    # re-verified against the current 30-occupation catalog.
+    # reg choice still holds, but the exact spread number from that sweep
+    # (0.0186) is stale and NOT comparable to current runs: it predates both
+    # the CS/IT-only filter (38 -> 30 O*NET occupations) and the 12 curated
+    # AI/ML roles added on top (30 -> 42 total). Spread naturally widens as
+    # the catalog grows and covers a wider range of skill-profile fit, so a
+    # bigger spread on the current catalog is expected from that alone --
+    # confirmed 0.0635 at reg=0.02/num_iters=1000 on the current 42-role
+    # catalog. Cross-checked against numpy 2.4.4->1.26.4 (Step 2, cert
+    # extraction): the group-gap value test_recommender_ott_standalone.py
+    # already documented (0.0145) still matches exactly post-downgrade, so
+    # the difference from the old 0.0186 figure is catalog growth, not numpy
+    # or any other behavioral drift.
     reg: float = 0.02,
     tau: float = 1.0,
     num_iters: int = 1000,

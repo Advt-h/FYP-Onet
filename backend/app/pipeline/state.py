@@ -16,6 +16,13 @@ class PipelineState(TypedDict):
 
     raw_resume_text: str
     extracted_skills: list[dict]
+    # en_cv_info_extr NER output (see certification_extractor.py), flattened
+    # from resume_profile.certifications the same way extracted_skills is
+    # flattened from resume_profile.skills. Not yet persisted to
+    # UserMetadata -- extraction is gated on manual spot-check validation
+    # against real resumes before the write path goes live (see
+    # save_extracted_certifications() in user_metadata_service.py).
+    extracted_certifications: list[str]
     user_profile: dict
     # Full section-aware parse (skills, experience/projects entries with
     # per-bullet skills, raw education/certifications/unclassified text) --
@@ -61,6 +68,7 @@ def create_initial_state(resume_pdf_bytes: bytes, target_role: str | None = None
         target_role=target_role,
         raw_resume_text="",
         extracted_skills=[],
+        extracted_certifications=[],
         user_profile={},
         resume_profile=ParsedResumeProfile(),
         ranked_roles=[],

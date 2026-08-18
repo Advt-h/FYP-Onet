@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass
 
+from app.services.certification_extractor import extract_certifications
 from app.services.section_detector import SectionBlock
 from app.services.skill_extractor import extract_skills
 
@@ -118,6 +119,10 @@ def _segment_entries(text: str) -> list[dict]:
 
 def extract_skills_section(block: SectionBlock) -> list[dict]:
     return extract_skills(block.text)
+
+
+def extract_certifications_section(block: SectionBlock) -> list[str]:
+    return extract_certifications(block.text)
 
 
 def extract_entries(block: SectionBlock) -> list[dict]:

@@ -31,7 +31,7 @@ Defined in [backend/app/ott/sinkhorn.py](backend/app/ott/sinkhorn.py) (`reg` = e
   - τ → 0 lets marginals drift freely (exponent → 0)
   - `exponent = tau / (tau + reg)`
 - **epsilon/reg (ε) = 0.02** — entropic regularization strength on the cost matrix (`K = exp(-cost / reg)`).
-  - Chosen after a sensitivity sweep: reg=0.1 over-diffused the transport plan; reg=0.02 restores meaningful spread (0.0186) with clean convergence.
+  - Chosen after a sensitivity sweep: reg=0.1 over-diffused the transport plan; reg=0.02 restores meaningful spread with clean convergence. The 0.0186 spread figure from that original sweep is stale — it predates the CS/IT-only filter (38→30 O*NET occupations) and the 12 curated AI/ML roles added later (30→42 total), and is not comparable to spreads measured on the current catalog. Confirmed 0.0635 at reg=0.02/num_iters=1000 on the current 42-role catalog, cross-checked against the numpy 2.4.4→1.26.4 downgrade (Step 2, cert extraction) via [backend/tests/test_recommender_ott_standalone.py](backend/tests/test_recommender_ott_standalone.py)'s own documented group-gap reference (0.0145, matched exactly pre/post) — the difference from 0.0186 is catalog growth, not numpy or any other drift. See [backend/app/services/recommender.py](backend/app/services/recommender.py)'s `evaluate_roles_ott()` for the full explanation.
 - **num_iters = 1000** — Sinkhorn iteration cap (verified stable up to 2000 iters).
 
 ## Known Limitation — generic-word false positives in skill_extractor.py

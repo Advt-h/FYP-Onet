@@ -192,6 +192,7 @@ def extract_and_profile_tool(state: PipelineState) -> PipelineState:
 
     state["resume_profile"] = profile
     state["extracted_skills"] = extracted_skills
+    state["extracted_certifications"] = profile.certifications
     state["user_profile"] = _build_user_profile(extracted_skills)
     return state
 

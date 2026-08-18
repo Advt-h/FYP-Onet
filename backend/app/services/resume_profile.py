@@ -1,7 +1,11 @@
 from dataclasses import dataclass, field
 
 from app.services.section_detector import SectionBlock
-from app.services.section_extractor import extract_entries, extract_skills_section
+from app.services.section_extractor import (
+    extract_certifications_section,
+    extract_entries,
+    extract_skills_section,
+)
 
 
 @dataclass
@@ -22,9 +26,11 @@ class ExperienceEntry:  # shared shape for EXPERIENCE and PROJECTS entries
     skills: list[SkillMatch]
 
 
-# Provisional shape -- EDUCATION/CERTIFICATIONS extraction doesn't exist yet
-# (deferred in Stage 2 scoping), so nothing currently constructs this. Fields
-# are a placeholder guess and may change once that extraction is built.
+# Provisional shape -- EDUCATION extraction doesn't exist yet (deferred, out
+# of scope for the Step 2 certification-extraction pass), so nothing
+# currently constructs this. Fields are a placeholder guess and may change
+# once that extraction is built. (CERTIFICATIONS now has real extraction --
+# see certifications: list[str] below and certification_extractor.py.)
 @dataclass
 class EducationEntry:
     institution: str | None
@@ -40,7 +46,7 @@ class ParsedResumeProfile:
     experience: list[ExperienceEntry] = field(default_factory=list)
     projects: list[ExperienceEntry] = field(default_factory=list)
     education: list[EducationEntry] = field(default_factory=list)  # NOT YET BUILT -- always empty
-    certifications: list[str] = field(default_factory=list)  # NOT YET BUILT -- always empty
+    certifications: list[str] = field(default_factory=list)  # en_cv_info_extr NER, see certification_extractor.py
     education_raw: str = ""
     certifications_raw: str = ""
     unclassified_raw: str = ""
@@ -70,6 +76,7 @@ def build_resume_profile(blocks: list[SectionBlock]) -> ParsedResumeProfile:
     skills: list[SkillMatch] = []
     experience: list[ExperienceEntry] = []
     projects: list[ExperienceEntry] = []
+    certifications: list[str] = []
     education_parts: list[str] = []
     certifications_parts: list[str] = []
     unclassified_parts: list[str] = []
@@ -91,16 +98,19 @@ def build_resume_profile(blocks: list[SectionBlock]) -> ParsedResumeProfile:
             # genuinely-classified content as unclassified.
             education_parts.append(block.text)
         elif block.label == "CERTIFICATIONS":
-            # Same reasoning as EDUCATION above -- raw text only, structured
-            # certifications: list[str] extraction is still pending.
+            # Raw text kept for debugging/fallback, same as EDUCATION -- but
+            # unlike EDUCATION, this section also gets real structured
+            # extraction now (en_cv_info_extr NER, see
+            # certification_extractor.py).
             certifications_parts.append(block.text)
+            certifications.extend(extract_certifications_section(block))
 
     return ParsedResumeProfile(
         skills=skills,
         experience=experience,
         projects=projects,
         education=[],
-        certifications=[],
+        certifications=certifications,
         education_raw="\n\n".join(education_parts),
         certifications_raw="\n\n".join(certifications_parts),
         unclassified_raw="\n\n".join(unclassified_parts),
