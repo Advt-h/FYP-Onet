@@ -18,10 +18,10 @@ class PipelineState(TypedDict):
     extracted_skills: list[dict]
     # en_cv_info_extr NER output (see certification_extractor.py), flattened
     # from resume_profile.certifications the same way extracted_skills is
-    # flattened from resume_profile.skills. Not yet persisted to
-    # UserMetadata -- extraction is gated on manual spot-check validation
-    # against real resumes before the write path goes live (see
-    # save_extracted_certifications() in user_metadata_service.py).
+    # flattened from resume_profile.skills. Persisted to UserMetadata via
+    # save_extracted_certifications() (user_metadata_service.py) after a
+    # real-fixture spot-check -- see NOTES.md for the recall/precision
+    # findings that justified accepting this write path.
     extracted_certifications: list[str]
     user_profile: dict
     # Full section-aware parse (skills, experience/projects entries with
