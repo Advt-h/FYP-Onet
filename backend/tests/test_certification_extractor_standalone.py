@@ -7,35 +7,70 @@ from app.services.section_detector import detect_sections
 
 FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "fixtures", "resumes")
 
-# From en_cv_info_extr's own HF model card ("widget" sample text) -- a
-# SYNTHETIC sanity check only, not a substitute for real-fixture validation.
+# SYNTHETIC sanity checks only, not a substitute for real-fixture validation.
 # The model's own eval puts its CERTIFICATION label specifically at
 # P=0.556/R=0.50/F1=0.526 (see certification_extractor.py docstring), well
 # below its ~82 headline average across all entity types -- do not treat a
 # clean pass here as evidence the model is trustworthy on real resumes.
-SYNTHETIC_CERTIFICATIONS_TEXT = """Certifications
-Certified Data Scientist (CDS)
-Machine Learning Specialist Certification"""
+#
+# Each entry: (case_name, note, input_text, expected_certifications)
+# expected_certifications is the ACTUAL observed extract_certifications() output
+# for that exact input (confirmed empirically) -- these tests catch behavior
+# CHANGES (e.g. after a model/dependency update), they do not claim the model's
+# own behavior is correct. Known quirks are called out per case.
+SYNTHETIC_CASES = [
+    (
+        "model-card example",
+        "en_cv_info_extr's own HF model-card sample text.",
+        "Certifications\nCertified Data Scientist (CDS)\nMachine Learning Specialist Certification",
+        ["Certified Data Scientist (CDS)", "Machine Learning Specialist Certification"],
+    ),
+    (
+        "single-line comma-separated list",
+        "Known quirk: misses the AWS entry entirely (false negative), and "
+        "truncates 'PMP)' to 'PMP' (drops the closing paren) -- both confirmed.",
+        "CERTIFICATIONS\nAWS Certified Solutions Architect - Associate, Project "
+        "Management Professional (PMP), Google Data Analytics Professional Certificate",
+        ["Project Management Professional (PMP", "Google Data Analytics Professional Certificate"],
+    ),
+    (
+        "multi-line block with issuer/date inline",
+        "Known quirk: swallows the whole comma-separated line (name + issuer + "
+        "year) as one certification string instead of isolating just the name. "
+        "Misses the AWS entry again, consistent with the case above.",
+        "CERTIFICATIONS\nAWS Certified Solutions Architect - Associate, Amazon Web "
+        "Services, 2023\nCertified ScrumMaster (CSM), Scrum Alliance, 2022\nGoogle "
+        "Data Analytics Professional Certificate, Coursera, 2021",
+        ["Certified ScrumMaster (CSM), Scrum Alliance, 2022",
+         "Google Data Analytics Professional Certificate, Coursera, 2021"],
+    ),
+    (
+        "near-miss text -- no real certifications",
+        "Course completion, conference attendance, and membership -- none are "
+        "certifications. Confirmed: zero hallucinated matches.",
+        "CERTIFICATIONS\nCompleted \"Introduction to Machine Learning\" course on "
+        "Coursera\nAttended AWS re:Invent 2023 conference\nMember, IEEE Student Chapter",
+        [],
+    ),
+]
 
 
 def run_synthetic_smoke_test() -> None:
     print("=" * 70)
-    print("SYNTHETIC SMOKE TEST (not real-resume data -- see module docstring)")
+    print("SYNTHETIC SMOKE TESTS (not real-resume data -- see module docstring)")
     print("=" * 70)
-    print(f"Input text:\n{SYNTHETIC_CERTIFICATIONS_TEXT}\n")
 
-    result = extract_certifications(SYNTHETIC_CERTIFICATIONS_TEXT)
-    print(f"Extracted {len(result)} certification(s): {result}")
+    for name, note, text, expected in SYNTHETIC_CASES:
+        print(f"\n--- {name} ---\n({note})")
+        print(f"Input text:\n{text}\n")
 
-    expected = {
-        "certified data scientist (cds)",
-        "machine learning specialist certification",
-    }
-    got = {c.lower() for c in result}
-    if got == expected:
-        print("  -> matches expected output exactly")
-    else:
-        print(f"  -> DOES NOT match expected output. expected={sorted(expected)} got={sorted(got)}")
+        result = extract_certifications(text)
+        print(f"Extracted {len(result)} certification(s): {result}")
+
+        if {c.lower() for c in result} == {c.lower() for c in expected}:
+            print("  -> matches expected (known-good) output exactly")
+        else:
+            print(f"  -> CHANGED from expected: expected={expected} got={result}")
     print()
 
 
