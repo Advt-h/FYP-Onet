@@ -137,11 +137,19 @@ class UserMetadata(Base):
     skills_extracted_at = Column(DateTime(timezone=True), nullable=True)
     extractor_version = Column(Integer, nullable=True)
     # NULL = never extracted, [] = extracted and none found -- same
-    # nullable-JSON convention as extracted_skills above. Not yet written by
-    # anything live (see save_extracted_certifications() in
-    # user_metadata_service.py for why); the column exists so extraction and
-    # persistence ship together once the write path is unblocked.
+    # nullable-JSON convention as extracted_skills above. Wired via
+    # save_extracted_certifications() (user_metadata_service.py) after a
+    # real-fixture spot-check; see NOTES.md's certification-extraction
+    # known-issues section for the findings that justified it.
     extracted_certifications = Column(JSON, nullable=True)
+    # Same nullable-JSON convention. Deliberately a list of {date_start,
+    # date_end, raw_text} dicts, not a richer structured shape -- see
+    # EducationEntry's own comment (resume_profile.py) and NOTES.md's Step 3
+    # section for why institution/degree aren't separately parsed fields.
+    # Unlike education above (a manually-typed profile-form field, unrelated
+    # to resume parsing), this is resume-derived -- see save_profile_fields()
+    # vs. save_extracted_education() in user_metadata_service.py.
+    extracted_education = Column(JSON, nullable=True)
 
     # OTT cache
     ott_results = Column(JSON, nullable=True)

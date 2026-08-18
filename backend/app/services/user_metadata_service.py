@@ -109,6 +109,35 @@ def save_extracted_certifications(
     return metadata
 
 
+def save_extracted_education(
+    db: Session,
+    user_id: int,
+    education: list,
+) -> UserMetadata:
+    """Persists resume-derived education entries (deterministic date-anchor
+    segmentation, see extract_education_section() in section_extractor.py)
+    to UserMetadata.extracted_education.
+
+    Deliberately not to be confused with UserMetadata.education, a
+    manually-typed profile-form field (see save_profile_fields() above) --
+    unrelated to resume parsing, same distinction extracted_certifications
+    already draws against nothing (certifications has no manually-typed
+    counterpart). Each entry is {date_start, date_end, raw_text} only, no
+    separate institution/degree fields -- see EducationEntry's own comment
+    (resume_profile.py) and NOTES.md's Step 3 section for why: real-fixture
+    testing showed the title-resolution heuristic produces a wrong value
+    (not a missing one) on roughly half of real resumes, so it isn't claimed
+    as a clean field. Fully deterministic, unlike certification extraction --
+    no non-determinism caveat applies here.
+    """
+    metadata = get_or_create_metadata(db, user_id)
+    metadata.extracted_education = education
+
+    db.commit()
+    db.refresh(metadata)
+    return metadata
+
+
 def needs_ott_recompute(
     db: Session,
     user_id: int,

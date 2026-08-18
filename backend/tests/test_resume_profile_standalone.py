@@ -29,7 +29,8 @@ def print_profile(profile: ParsedResumeProfile) -> None:
     for i, entry in enumerate(profile.projects):
         print_entry(i, entry)
 
-    print(f"\n  education: {len(profile.education)} (structured extraction not yet built)")
+    print(f"\n  education: {len(profile.education)} -> "
+          f"{[(e.date_start, e.date_end) for e in profile.education]}")
     print(f"  certifications: {len(profile.certifications)} -> {[c for c in profile.certifications]}")
 
     print()

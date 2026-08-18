@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from app.services.section_detector import SectionBlock
 from app.services.section_extractor import (
     extract_certifications_section,
+    extract_education_section,
     extract_entries,
     extract_skills_section,
 )
@@ -26,15 +27,21 @@ class ExperienceEntry:  # shared shape for EXPERIENCE and PROJECTS entries
     skills: list[SkillMatch]
 
 
-# Provisional shape -- EDUCATION extraction doesn't exist yet (deferred, out
-# of scope for the Step 2 certification-extraction pass), so nothing
-# currently constructs this. Fields are a placeholder guess and may change
-# once that extraction is built. (CERTIFICATIONS now has real extraction --
-# see certifications: list[str] below and certification_extractor.py.)
+# Deliberately narrower than an initial "institution/degree/date_start/
+# date_end/raw_text" shape would suggest -- real-fixture testing (Step 3)
+# showed the date-anchor segmentation (extract_education_section(), reusing
+# _segment_entries()) gets entry count and date boundaries right on every
+# fixture tested, but the title-resolution heuristic it borrows from
+# EXPERIENCE/PROJECTS (only ever checks the anchor's own line or one line
+# back) produces a WRONG value -- not a missing one -- on roughly half of
+# them: a GPA fragment or the institution name instead of the degree name,
+# depending on line ordering. Same principle as rejecting en_cv_info_extr
+# for this section (see NOTES.md, Step 3): a wrong, confident field is worse
+# than a missing one. raw_text still contains the degree name -- it's just
+# not claimed as a cleanly machine-parsed field. See NOTES.md for the
+# specific fixtures and a documented (not yet pursued) future improvement.
 @dataclass
 class EducationEntry:
-    institution: str | None
-    degree: str | None
     date_start: str | None
     date_end: str | None
     raw_text: str
@@ -45,7 +52,7 @@ class ParsedResumeProfile:
     skills: list[SkillMatch] = field(default_factory=list)
     experience: list[ExperienceEntry] = field(default_factory=list)
     projects: list[ExperienceEntry] = field(default_factory=list)
-    education: list[EducationEntry] = field(default_factory=list)  # NOT YET BUILT -- always empty
+    education: list[EducationEntry] = field(default_factory=list)  # date-anchor segmented, see EducationEntry
     certifications: list[str] = field(default_factory=list)  # en_cv_info_extr NER, see certification_extractor.py
     education_raw: str = ""
     certifications_raw: str = ""
@@ -72,10 +79,29 @@ def _to_experience_entry(raw: dict) -> ExperienceEntry:
     )
 
 
+def _to_education_entry(raw: dict) -> EducationEntry:
+    # _build_entry()'s raw["raw_text"] is body-only -- the resolved title
+    # line's own text (whatever the title-resolution heuristic actually
+    # grabbed: a degree name, a GPA fragment, an institution name -- see
+    # EducationEntry's comment) lives separately in raw["title"] and would
+    # otherwise be dropped entirely. EducationEntry doesn't claim a clean
+    # "degree" field, but it does promise raw_text keeps everything, so the
+    # title line is folded back in here rather than discarded. raw["skills"]
+    # is dropped outright -- skill extraction was never meaningful for
+    # education body text.
+    combined_raw_text = f"{raw['title']}\n{raw['raw_text']}".strip() if raw["title"] else raw["raw_text"]
+    return EducationEntry(
+        date_start=raw["date_start"],
+        date_end=raw["date_end"],
+        raw_text=combined_raw_text,
+    )
+
+
 def build_resume_profile(blocks: list[SectionBlock]) -> ParsedResumeProfile:
     skills: list[SkillMatch] = []
     experience: list[ExperienceEntry] = []
     projects: list[ExperienceEntry] = []
+    education: list[EducationEntry] = []
     certifications: list[str] = []
     education_parts: list[str] = []
     certifications_parts: list[str] = []
@@ -91,12 +117,12 @@ def build_resume_profile(blocks: list[SectionBlock]) -> ParsedResumeProfile:
         elif block.label == "UNCLASSIFIED":
             unclassified_parts.append(block.text)
         elif block.label == "EDUCATION":
-            # Known gap, not a silent drop: no structured EducationEntry
-            # extraction exists yet (deferred in Stage 2 scoping), so the raw
-            # text is carried through as education_raw instead. Not folded
-            # into unclassified_raw either, since that would mislabel
-            # genuinely-classified content as unclassified.
+            # Raw text kept for debugging/fallback, same as CERTIFICATIONS --
+            # and like CERTIFICATIONS, this section also gets real structured
+            # extraction now (date-anchor segmentation, deliberately narrow
+            # shape -- see EducationEntry's own comment for why).
             education_parts.append(block.text)
+            education.extend(_to_education_entry(e) for e in extract_education_section(block))
         elif block.label == "CERTIFICATIONS":
             # Raw text kept for debugging/fallback, same as EDUCATION -- but
             # unlike EDUCATION, this section also gets real structured
@@ -109,7 +135,7 @@ def build_resume_profile(blocks: list[SectionBlock]) -> ParsedResumeProfile:
         skills=skills,
         experience=experience,
         projects=projects,
-        education=[],
+        education=education,
         certifications=certifications,
         education_raw="\n\n".join(education_parts),
         certifications_raw="\n\n".join(certifications_parts),

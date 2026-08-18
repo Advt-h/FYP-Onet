@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import asdict
 from functools import wraps
 
 import requests
@@ -35,6 +36,7 @@ from app.services.user_metadata_service import (
     needs_ott_recompute,
     needs_skill_reextraction,
     save_extracted_certifications,
+    save_extracted_education,
     save_extracted_skills,
     save_ott_results,
 )
@@ -185,6 +187,15 @@ def _flatten_profile_skills(profile: ParsedResumeProfile) -> list[dict]:
     ]
 
 
+def _flatten_profile_education(profile: ParsedResumeProfile) -> list[dict]:
+    """EducationEntry -> plain dicts, same reason SkillMatch gets flattened
+    for extracted_skills: UserMetadata.extracted_education is a JSON column,
+    and dataclass instances aren't JSON-serializable as-is. No merging logic
+    needed here (unlike skills) -- education only ever comes from the one
+    EDUCATION section, no per-entry sub-extraction to combine."""
+    return [asdict(entry) for entry in profile.education]
+
+
 @stage("extract_and_profile")
 def extract_and_profile_tool(state: PipelineState) -> PipelineState:
     blocks = detect_sections(state["resume_pdf_bytes"])
@@ -194,6 +205,7 @@ def extract_and_profile_tool(state: PipelineState) -> PipelineState:
     state["resume_profile"] = profile
     state["extracted_skills"] = extracted_skills
     state["extracted_certifications"] = profile.certifications
+    state["extracted_education"] = _flatten_profile_education(profile)
     state["user_profile"] = _build_user_profile(extracted_skills)
     return state
 
@@ -410,6 +422,7 @@ def run_pipeline_cached(
         logger.info("stage=extract_and_profile status=skipped reason=no_file_given_using_cache")
         state["extracted_skills"] = metadata.extracted_skills or []
         state["extracted_certifications"] = metadata.extracted_certifications or []
+        state["extracted_education"] = metadata.extracted_education or []
         state["user_profile"] = _build_user_profile(state["extracted_skills"])
     else:
         resume_hash = compute_resume_hash(resume_pdf_bytes)
@@ -419,12 +432,14 @@ def run_pipeline_cached(
             if not state["stage_errors"]:
                 save_extracted_skills(db, user.id, resume_hash, state["extracted_skills"])
                 save_extracted_certifications(db, user.id, state["extracted_certifications"])
+                save_extracted_education(db, user.id, state["extracted_education"])
         else:
             logger.info("stage=parse_resume status=skipped reason=cached")
             logger.info("stage=extract_and_profile status=skipped reason=cached")
             metadata = get_or_create_metadata(db, user.id)
             state["extracted_skills"] = metadata.extracted_skills or []
             state["extracted_certifications"] = metadata.extracted_certifications or []
+            state["extracted_education"] = metadata.extracted_education or []
             state["user_profile"] = _build_user_profile(state["extracted_skills"])
 
     state = _analyze_gaps_and_rank_roles_cached_tool(state, db, user)
@@ -587,6 +602,7 @@ def _react_reparse_resume(state: PipelineState, db: Session, user: User) -> tupl
     resume_hash = compute_resume_hash(state["resume_pdf_bytes"])
     save_extracted_skills(db, user.id, resume_hash, state["extracted_skills"])
     save_extracted_certifications(db, user.id, state["extracted_certifications"])
+    save_extracted_education(db, user.id, state["extracted_education"])
 
     skill_names = state["user_profile"].get("skill_names", [])
     preview = ", ".join(skill_names[:15]) + ("..." if len(skill_names) > 15 else "")

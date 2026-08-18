@@ -39,6 +39,11 @@ def add_missing_columns():
                 connection.execute(
                     text("ALTER TABLE user_metadata ADD COLUMN extracted_certifications JSON")
                 )
+        if "extracted_education" not in columns:
+            with engine.begin() as connection:
+                connection.execute(
+                    text("ALTER TABLE user_metadata ADD COLUMN extracted_education JSON")
+                )
 
 
 if __name__ == "__main__":

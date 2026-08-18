@@ -23,6 +23,15 @@ class PipelineState(TypedDict):
     # real-fixture spot-check -- see NOTES.md for the recall/precision
     # findings that justified accepting this write path.
     extracted_certifications: list[str]
+    # Deterministic date-anchor segmentation (extract_education_section(),
+    # see section_extractor.py), flattened from resume_profile.education the
+    # same way extracted_skills is flattened from resume_profile.skills.
+    # Each dict is {date_start, date_end, raw_text} only -- no institution/
+    # degree fields, see EducationEntry's own comment (resume_profile.py)
+    # for why. Persisted via save_extracted_education()
+    # (user_metadata_service.py), fully deterministic -- no non-determinism
+    # caveat here, unlike extracted_certifications above.
+    extracted_education: list[dict]
     user_profile: dict
     # Full section-aware parse (skills, experience/projects entries with
     # per-bullet skills, raw education/certifications/unclassified text) --
@@ -69,6 +78,7 @@ def create_initial_state(resume_pdf_bytes: bytes, target_role: str | None = None
         raw_resume_text="",
         extracted_skills=[],
         extracted_certifications=[],
+        extracted_education=[],
         user_profile={},
         resume_profile=ParsedResumeProfile(),
         ranked_roles=[],
