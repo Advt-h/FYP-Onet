@@ -1,6 +1,32 @@
+import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+# Hard requirement, not a suggestion: skillner_matcher.py's SkillNER matching
+# has internal set()-based tie-breaking (confirmed via PYTHONHASHSEED=random
+# vs. PYTHONHASHSEED=0 across repeated fresh-process runs -- see NOTES.md)
+# that is otherwise non-deterministic across process restarts, and its
+# output feeds the merged skill profile that reaches OTT scoring, which must
+# stay fully deterministic end to end. This can only be fixed by setting
+# PYTHONHASHSEED in the shell BEFORE this process starts -- Python fixes its
+# hash seed at interpreter startup, before any application code (including
+# the load_dotenv() call below) ever runs, so putting this in .env like
+# GROQ_API_KEY/SECRET_KEY would silently do nothing. See NOTES.md's
+# "Run Backend" section for the exact commands.
+if os.environ.get("PYTHONHASHSEED") != "0":
+    raise RuntimeError(
+        "\n\n"
+        "PYTHONHASHSEED is not set to '0'.\n\n"
+        "This process refuses to start without it: a component of the resume skill\n"
+        "extractor (SkillNER) is non-deterministic across process restarts unless the\n"
+        "hash seed is pinned, and its output must be fully deterministic since it\n"
+        "feeds skill-gap scoring. Setting this in .env has NO EFFECT -- it must be set\n"
+        "in the shell, before this process starts.\n\n"
+        "Fix -- set it and restart in the SAME command:\n\n"
+        '  PowerShell:  $env:PYTHONHASHSEED = "0"; uvicorn backend.app.main:app --reload\n'
+        "  bash:        PYTHONHASHSEED=0 uvicorn backend.app.main:app --reload\n"
+    )
 
 # Must run before any `app.*` imports below -- those imports transitively
 # reach app.core.config's Settings() and other module-level code, and any

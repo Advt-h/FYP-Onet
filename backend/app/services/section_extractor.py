@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from app.services.certification_extractor import extract_certifications
 from app.services.section_detector import SectionBlock
-from app.services.skill_extractor import extract_skills
+from app.services.skill_extractor import extract_skills, extract_skills_with_skillner
 
 MONTH = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
@@ -118,7 +118,11 @@ def _segment_entries(text: str) -> list[dict]:
 
 
 def extract_skills_section(block: SectionBlock) -> list[dict]:
-    return extract_skills(block.text)
+    # SKILLS section only, for now -- extract_entries()/_build_entry() below
+    # (EXPERIENCE/PROJECTS bullets) deliberately keeps calling extract_skills()
+    # alone, unmerged with SkillNER, until the merge is verified against real
+    # fixture data. Narrower scope now, cheap to widen later.
+    return extract_skills_with_skillner(block.text)
 
 
 def extract_certifications_section(block: SectionBlock) -> list[str]:

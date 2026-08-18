@@ -1,8 +1,31 @@
 # Project Notes
 
 ## Run Backend
+`PYTHONHASHSEED=0` is REQUIRED (not optional) before starting this process -- see the
+comment at the top of `backend/app/main.py`, which will refuse to start without it.
+SkillNER (`backend/app/services/skillner_matcher.py`) has internal set()-based
+tie-breaking that is otherwise non-deterministic across process restarts (confirmed:
+the same resume's SKILLS section produced different SkillNER matches -- e.g.
+`"microsoft visual studio"` vs. `"visual studio online"` vs. `"visual studio
+extensibility"` -- across separate `python` invocations with the default random hash
+seed, and was perfectly stable across repeated runs once `PYTHONHASHSEED=0` was set).
+Its output feeds the merged skill profile that reaches OTT scoring, which must stay
+deterministic end to end -- this is not cosmetic.
+
+This CANNOT be set via `.env`/`load_dotenv()` like `GROQ_API_KEY`/`SECRET_KEY` are --
+Python fixes its hash seed at interpreter startup, before any application code
+(including `load_dotenv()`) runs, so a `.env` entry would silently do nothing. It must
+be set in the shell, before the `uvicorn`/`python` command itself:
+
+```powershell
+# PowerShell
+$env:PYTHONHASHSEED = "0"
+uvicorn backend.app.main:app --reload
+```
+
 ```bash
-# from project root, with venv activated
+# bash / git-bash, from project root, with venv activated
+export PYTHONHASHSEED=0
 uvicorn backend.app.main:app --reload
 ```
 
@@ -53,3 +76,9 @@ Potential future fix: a stopword/generic-noun exclusion list for `FULL_VOCABULAR
 - **Orphaned `/recommend/ott-report` route**: Not called anywhere in the live frontend flow, which gets its report via `/agent/run-pipeline-cached` → `synthesize_report()` in `pipeline.py` instead. Not broken, just unreached — predates that consolidation. Decide fate (delete vs. repurpose) later, possibly during Step 6/7 OTT split work.
 
 - **F1 baseline as a future comparison endpoint**: `backend/research/f1_baseline.py` (moved here in Step 1) is intact and callable but not wired to any route. Future idea: expose it via a hidden/internal endpoint (not in product UI) for live OTT-vs-F1 comparison, or alternatively just call it from a standalone script for generating paper benchmark figures/tables — decide which when the need arises. Candidate for Step 6 (OTT split) or its own small step. Not yet scheduled.
+
+## Known issues / deferred items (Step 2 — SkillNER integration, Aug 2026)
+
+- **`react`/`react.js` near-duplicate not caught by the merge's collision fix**: `extract_skills_with_skillner()` (`backend/app/services/skill_extractor.py`) strips a trailing EMSI-style parenthetical qualifier before comparing names (e.g. `"python (programming language)"` → `"python"`), but this pattern has no parens at all — ALIAS_MAP's `extract_skills()` finds `"react"` while SkillNER independently contributes `"react.js"` as a seemingly-new skill, confirmed on a real fixture (`1CR23CS018_ADVAITHARISH_RESUME.pdf`'s SKILLS section). Known, visible-duplicate risk for a future collision-detection pass — not fixed now, since it's outside the parenthetical-suffix pattern that fix specifically targets.
+
+- **Abbreviation-in-parens naming gap**: EMSI's `skill_name` convention isn't consistent — sometimes the trailing parenthetical is a category qualifier (`"python (programming language)"`, correctly stripped to `"python"` by the current fix), but sometimes it's the abbreviation itself (`"hypertext markup language (html)"`, `"cascading style sheets (css)"`, `"object-oriented programming (oop)"` — all confirmed on real fixtures). Stripping the suffix in that second case produces the wrong canonical form (`"hypertext markup language"` instead of `"html"`), so it would fail to collide-detect against an ALIAS_MAP match on the abbreviation if one existed. Didn't cause a visible duplicate in the current 3-fixture sample only because none of them independently matched bare `"html"`/`"css"`/`"oop"` — latent risk, not yet triggered. Same future collision-detection pass as the `react`/`react.js` item above.

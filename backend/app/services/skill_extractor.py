@@ -2,6 +2,7 @@ import re
 
 from rapidfuzz import fuzz, process
 
+from app.services.skillner_matcher import extract_skillner_skills
 from app.taxonomy.onet_loader import (
     get_all_skill_vocabulary,
     get_priority_skill_vocabulary,
@@ -233,3 +234,44 @@ def extract_skills(text: str) -> list[dict]:
         }
 
     return list(matches.values())
+
+
+_TRAILING_PARENTHETICAL = re.compile(r"\s*\([^)]*\)\s*$")
+
+
+def _strip_trailing_parenthetical(name: str) -> str:
+    """Strips a trailing "(...)" qualifier, e.g. "python (programming
+    language)" -> "python". Scoped to extract_skills_with_skillner()'s
+    collision check only -- SkillNER's EMSI-sourced skill_name values
+    routinely carry this category-qualifier suffix where ALIAS_MAP/O*NET's
+    canonical names never do (confirmed empirically: "python" from
+    extract_skills() and "python (programming language)" from SkillNER
+    landed as two separate entries with the exact-name check alone). Not a
+    general fuzzy match -- a blind substring/containment check would risk
+    false positives elsewhere (e.g. "java" wrongly swallowing "javascript"),
+    so this only strips the one specific, common EMSI naming pattern.
+    """
+    return _TRAILING_PARENTHETICAL.sub("", name).strip()
+
+
+def extract_skills_with_skillner(text: str) -> list[dict]:
+    """extract_skills() (ALIAS_MAP tiers 0-3, deterministic dictionary/regex/
+    fuzzy matching) plus skillner_matcher.py's SkillNER results (tier 4) --
+    two independent matchers, not a replacement of either. On a name
+    collision the ALIAS_MAP tiers always win: SkillNER only ever fills in
+    skill names extract_skills() didn't already find, never overrides one.
+    """
+    matches = extract_skills(text)
+    covered_names = {match["skill"] for match in matches}
+    covered_stripped = {_strip_trailing_parenthetical(name) for name in covered_names}
+
+    skillner_matches = extract_skillner_skills(text)
+    for match in skillner_matches:
+        name = match["skill"]
+        if name in covered_names:
+            continue
+        if _strip_trailing_parenthetical(name) in covered_stripped:
+            continue
+        matches.append(match)
+
+    return matches
