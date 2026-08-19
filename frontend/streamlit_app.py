@@ -33,6 +33,9 @@ if "recommendation_result" not in st.session_state:
 if "recommendation_diff" not in st.session_state:
     st.session_state.recommendation_diff = None
 
+if "recommendation_react_trace" not in st.session_state:
+    st.session_state.recommendation_react_trace = None
+
 if "selected_page" not in st.session_state:
     st.session_state.selected_page = "Onboarding"
 
@@ -179,6 +182,7 @@ def clear_profile_session_data():
         "recommendations",
         "recommendation_result",
         "recommendation_diff",
+        "recommendation_react_trace",
         "extracted_skills",
         "resume_bytes",
         "resume_filename",
@@ -1017,6 +1021,25 @@ def show_recommendation():
                 "Click 'Generate Recommendation' below to refresh it."
             )
 
+    # Step 11: opt-in agentic mode. run-pipeline-react requires a freshly
+    # attached file (unlike run-pipeline-cached, which can serve from cache
+    # with no file), so it's only offered when a resume is actually attached
+    # this session. Not the default -- run_pipeline_cached() has 9 steps of
+    # hardening behind it; the agentic path is a secondary, explicit choice.
+    use_react_mode = False
+    if has_resume_this_session:
+        use_react_mode = st.checkbox(
+            "Try the experimental agentic orchestration mode",
+            help=(
+                "An LLM (Groq) decides which pipeline step to run next -- cache "
+                "check, resume re-parse, scoring, job/resource lookup, report -- "
+                "instead of the fixed sequence the default mode always uses. "
+                "Slower (multiple LLM calls) and requires your resume file to "
+                "be attached. The default mode is the well-tested path; this is "
+                "here to demonstrate the agentic orchestration itself."
+            ),
+        )
+
     if st.button("Generate Recommendation", disabled=not is_catalog_role):
         previous_recommendation = st.session_state.recommendation_result
         data = {"target_role": target_role}
@@ -1024,10 +1047,13 @@ def show_recommendation():
             "headers": get_auth_headers(),
             "data": data,
             "spinner_text": (
-                "Generating recommendation (first run may take a bit "
+                "Running agentic orchestration (the LLM is deciding which "
+                "steps to run -- this can take a bit longer)..."
+                if use_react_mode
+                else "Generating recommendation (first run may take a bit "
                 "longer while the embedding model loads)..."
             ),
-            "timeout": 120,
+            "timeout": 180 if use_react_mode else 120,
         }
         if has_resume_this_session:
             request_kwargs["files"] = {
@@ -1039,13 +1065,12 @@ def show_recommendation():
             }
         # else: omit "files" entirely -- no file part is sent at all, so the
         # backend's run_pipeline_cached() takes its no-file branch and
-        # serves straight from this user's cached UserMetadata.
+        # serves straight from this user's cached UserMetadata. (Not reached
+        # when use_react_mode is True -- that path always has a file, per
+        # the has_resume_this_session gate above.)
 
-        response = api_request(
-            "POST",
-            "/agent/run-pipeline-cached",
-            **request_kwargs,
-        )
+        endpoint = "/agent/run-pipeline-react" if use_react_mode else "/agent/run-pipeline-cached"
+        response = api_request("POST", endpoint, **request_kwargs)
 
         if response is not None and response.status_code == 200:
             payload = response.json()
@@ -1055,11 +1080,22 @@ def show_recommendation():
                 st.session_state.recommendation_diff = _build_recommendation_diff(
                     previous_recommendation, recommendation
                 )
+                st.session_state.recommendation_react_trace = (
+                    payload.get("react_trace") if use_react_mode else None
+                )
             else:
                 st.session_state.recommendation_result = None
                 st.session_state.recommendation_diff = None
+                st.session_state.recommendation_react_trace = None
                 recommendation = None
                 st.info("No recommendations found for that role selection.")
+        elif response is not None and response.status_code == 503:
+            st.error(
+                get_error_message(
+                    response,
+                    "Agentic mode is unavailable (GROQ_API_KEY not configured on the backend).",
+                )
+            )
         elif response is not None:
             st.error(get_error_message(response, "Could not generate recommendation"))
 
@@ -1068,6 +1104,15 @@ def show_recommendation():
         if diff:
             st.divider()
             _render_recommendation_diff(diff)
+
+        react_trace = st.session_state.get("recommendation_react_trace")
+        if react_trace:
+            st.divider()
+            with st.expander("Agentic orchestration trace (steps the LLM chose)", expanded=False):
+                for step in react_trace:
+                    forced_tag = " _(forced by the safety cap)_" if step.get("forced") else ""
+                    st.write(f"**{step['iteration']}. {step['tool_name']}**{forced_tag}")
+                    st.caption(step.get("result_summary", ""))
 
         recommendation["career_readiness_report"] = ""
         st.divider()

@@ -47,7 +47,13 @@ def score_skills_against_role(
         if timing_accumulator is not None:
             timing_accumulator[stage] = timing_accumulator.get(stage, 0.0) + elapsed
 
-    if not required_skills:
+    # Also guards empty user_skill_names, not just empty required_skills --
+    # np.array([]) is 1-D, and _cosine_distance_matrix()'s axis=1 calls crash
+    # on a 1-D input (confirmed live, Step 11: a ReAct control-flow bug let an
+    # empty skill list reach this function). This branch never fires on the
+    # paper path (evaluate_roles_ott()'s test fixture always has 5 real user
+    # skills), so it's a pure safety net, not a behavior change there.
+    if not required_skills or not user_skill_names:
         return {
             "role": role_label,
             "readiness_score": 0.0,

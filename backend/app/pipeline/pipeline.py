@@ -676,13 +676,19 @@ step by step, which tool to call next based on the results you've seen so far.
 Available tools:
 - check_cache_status: read-only. Tells you whether this user's extracted skills and \
 role-ranking results are already cached and valid, or would be recomputed. Good first move.
-- reparse_resume: parses the uploaded resume PDF into an extracted skill list. Needed \
-before compute_readiness if skills aren't already available/cached.
-- compute_readiness: ranks catalog roles against the user's currently extracted skills \
-using the system's fixed scoring engine. Takes no parameters -- the scoring algorithm and \
-its internal settings are not configurable by you. Requires skills to exist first.
-- fetch_market_data: fetches real job listings for the current top-ranked role. Requires \
-compute_readiness to have produced a ranking first.
+- reparse_resume: parses the uploaded resume PDF into an extracted skill list. The preferred \
+explicit step when skills aren't already available/cached, or when the resume has genuinely \
+changed -- prefer this over skipping straight to compute_readiness when in doubt.
+- compute_readiness: scores the user's current skills against the one target role fixed for \
+this session, using the system's fixed optimal-transport scoring engine (a readiness score, \
+missing skills, and genuinely-matched skills for that role) -- not a ranking across multiple \
+catalog roles. Takes no parameters -- the scoring algorithm and the target role are not \
+configurable by you. Loads skills itself from cache if reparse_resume wasn't called first, so \
+it is always safe to call, but reparse_resume is still the right explicit step when the resume \
+has actually changed.
+- fetch_market_data: fetches real job listings and matched learning resources (certifications/ \
+courses for the user's missing skills) for the current target role. Requires compute_readiness \
+to have produced a result first.
 - generate_report: produces the final career fit report from whatever data is currently \
 available. Calling this tool ends the run -- only call it once you have a role ranking \
 (and ideally job listings), or if repeated attempts with the other tools haven't produced \
@@ -713,7 +719,8 @@ REACT_TOOLS = [
             "name": "reparse_resume",
             "description": (
                 "Parse the user's uploaded resume PDF into an extracted skill list. "
-                "Required before compute_readiness if skills aren't already available."
+                "The preferred explicit step when skills aren't already available/cached, "
+                "or when the resume has genuinely changed."
             ),
             "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
         },
@@ -723,10 +730,13 @@ REACT_TOOLS = [
         "function": {
             "name": "compute_readiness",
             "description": (
-                "Rank catalog roles by career readiness against the user's currently "
-                "extracted skills, using the system's fixed optimal-transport scoring engine. "
-                "Takes no parameters -- the scoring algorithm is not configurable. Requires "
-                "skills to have been extracted first."
+                "Score the user's current skills against the one target role fixed for this "
+                "session, using the system's fixed optimal-transport scoring engine -- a "
+                "readiness score, missing skills, and genuinely-matched skills for that role, "
+                "not a ranking across multiple catalog roles. Takes no parameters -- the "
+                "scoring algorithm and the target role are not configurable by you. Loads "
+                "skills itself from cache if reparse_resume wasn't called first, so it is "
+                "always safe to call."
             ),
             "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
         },
@@ -736,8 +746,9 @@ REACT_TOOLS = [
         "function": {
             "name": "fetch_market_data",
             "description": (
-                "Fetch real job listings for the user's current top-ranked role. Requires "
-                "compute_readiness to have produced a ranking first."
+                "Fetch real job listings and matched learning resources (certifications/"
+                "courses for the user's missing skills) for the current target role. "
+                "Requires compute_readiness to have produced a result first."
             ),
             "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
         },
@@ -807,16 +818,73 @@ def _react_reparse_resume(state: PipelineState, db: Session, user: User) -> tupl
     save_extracted_certifications(db, user.id, state["extracted_certifications"])
     save_extracted_education(db, user.id, state["extracted_education"])
 
-    # After the resume-only save above -- merges in GitHub-derived skills if
-    # the user has set a username, same as run_pipeline_cached().
+    # After the resume-only save above -- merges in GitHub-derived and
+    # manually-added skills, same as run_pipeline_cached(). The manual-skills
+    # merge was missing here until Step 11 -- a skill added by hand never
+    # reached ReAct scoring at all before this fix.
     state = enrich_with_github_skills_tool(state, db, user)
+    state = enrich_with_manual_skills_tool(state, db, user)
 
     skill_names = state["user_profile"].get("skill_names", [])
     preview = ", ".join(skill_names[:15]) + ("..." if len(skill_names) > 15 else "")
     return state, f"Parsed resume, extracted {len(skill_names)} skills: {preview}"
 
 
+def _ensure_skills_loaded(state: PipelineState, db: Session, user: User) -> PipelineState:
+    """Guarantees state["user_profile"]/["extracted_skills"] reflect this
+    user's current skills (resume + GitHub + manual) before scoring runs,
+    regardless of which ReAct tool sequence the model chose. A no-op if
+    skills are already populated (the model called reparse_resume first, the
+    normal/suggested sequence).
+
+    check_cache_status is deliberately read-only and never populates state --
+    so a model that reasonably trusts its "cache is valid, no reparse needed"
+    message and calls compute_readiness directly would otherwise leave state
+    empty here. Confirmed live (Step 11): this crashed score_skills_against_role()
+    with an AxisError (np.array([]) from an empty skill list is 1-D, not the
+    2-D shape _cosine_distance_matrix() expects) -- not a rare edge case, but
+    the second most common real scenario (regenerating against an unchanged
+    resume). This is the structural fix: state population no longer lives
+    exclusively inside the one tool a cache-hit run is designed to skip.
+
+    Mirrors run_pipeline_cached()'s own cache-hit branch: if valid cached
+    skills exist, load them; otherwise parse fresh from
+    state["resume_pdf_bytes"] (always present -- run_pipeline_react()
+    requires an uploaded file, unlike run_pipeline_cached())."""
+    if state["user_profile"].get("skill_names"):
+        return state
+
+    metadata = get_or_create_metadata(db, user.id)
+    resume_hash = compute_resume_hash(state["resume_pdf_bytes"])
+    if metadata.extracted_skills is not None and not needs_skill_reextraction(db, user.id, resume_hash):
+        state["extracted_skills"] = metadata.extracted_skills or []
+        state["extracted_certifications"] = metadata.extracted_certifications or []
+        state["extracted_education"] = metadata.extracted_education or []
+        state["user_profile"] = _build_user_profile(state["extracted_skills"])
+    else:
+        state = parse_resume_tool(state)
+        state = extract_and_profile_tool(state)
+        if not state["stage_errors"]:
+            save_extracted_skills(db, user.id, resume_hash, state["extracted_skills"])
+            save_extracted_certifications(db, user.id, state["extracted_certifications"])
+            save_extracted_education(db, user.id, state["extracted_education"])
+
+    state = enrich_with_github_skills_tool(state, db, user)
+    state = enrich_with_manual_skills_tool(state, db, user)
+    return state
+
+
 def _react_compute_readiness(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    state = _ensure_skills_loaded(state, db, user)
+
+    load_errors = {
+        key: value
+        for key, value in state["stage_errors"].items()
+        if key in ("parse_resume", "extract_and_profile")
+    }
+    if load_errors and not state["user_profile"].get("skill_names"):
+        return state, f"compute_readiness failed: could not load skills -- {load_errors}"
+
     state = _analyze_gaps_and_rank_roles_cached_tool(state, db, user)
 
     stage_error = state["stage_errors"].get("analyze_gaps_and_rank_roles")
