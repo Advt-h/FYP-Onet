@@ -34,6 +34,7 @@ from app.services.resume_profile import ParsedResumeProfile, SkillMatch, build_r
 from app.services.role_scoring import score_role_for_user
 from app.services.section_detector import detect_sections
 from app.services.skill_extractor import extract_skills_with_skillner
+from app.services.skill_resources import get_resources_for_missing_skills
 from app.services.user_metadata_service import (
     compute_resume_hash,
     get_cache_status,
@@ -68,23 +69,31 @@ and accurate career fit report for the user.
 
 Rules:
 - Use ONLY the facts present in the JSON provided. Never invent a skill, role,
-  course, job listing, or score that isn't in the input data.
-- If a field is missing or empty (e.g. no job listings were scraped), say so
-  plainly instead of making something up to fill the gap.
+  course, certification, job listing, or score that isn't in the input data.
+- If a field is missing or empty (e.g. no job listings were scraped, or no
+  courses/certifications matched this user's missing skills), say so plainly
+  instead of making something up to fill the gap.
 - Keep tone professional and encouraging, never discouraging, even when the
   best fit score is low — frame gaps as a roadmap, not a verdict.
 - Do not repeat raw JSON keys or field names in the output; translate them
   into natural language.
 - Never use the words "readiness," "ready," or "prepared" to describe the
-  percentage score. Refer to it consistently as "best fit rank" or "best fit
-  score" instead -- e.g. "Your top match is [Role] with a best fit score of
-  X%, ranking ahead of the other evaluated roles."
-- The percentage is a relative ranking signal, not a literal measure of the
-  user's preparedness. Always frame it as showing how this role compares to
-  the other evaluated roles -- NOT as the percentage of skills the person
-  already has, and NOT as how ready or prepared they are to start the job.
+  percentage score. Refer to it consistently as "best fit score" instead --
+  e.g. "Your best fit score for [Role] is X%."
+- Exactly one role is evaluated per report -- there is no ranking or
+  comparison against other roles. The percentage reflects how well this
+  user's current skills align with what this specific role typically
+  requires, based on optimal-transport matching against the role's known
+  skill profile -- NOT the percentage of skills the person already has, and
+  NOT how ready or prepared they are to start the job. Never describe it as
+  "ranking ahead of" or "comparing favorably to" other roles.
 - Quote best_fit_percent exactly as given, to 3 decimal places -- do not
   round it further (e.g. "95.735%", not "95.7%" or "96%").
+- In "Suggested next steps," if recommended_courses/recommended_certifications
+  are non-empty, name specific entries from those lists as concrete actions --
+  never suggest a course or certification that isn't in that data. If both
+  are empty, give a generic next step (e.g. practicing the top missing
+  skill) without naming a specific resource.
 - Output must follow this exact structure with these exact headings:
 
 ## Best fit overview
@@ -94,7 +103,8 @@ Rules:
 ## Suggested next steps
 
 - Keep each section under 120 words. Use bullet points where listing items
-  (skills, courses, jobs). Do not add extra sections or a conclusion.
+  (skills, courses, certifications, jobs). Do not add extra sections or a
+  conclusion.
 """
 
 class NoCachedResumeError(Exception):
@@ -403,11 +413,17 @@ def fetch_jobs_and_courses_tool(state: PipelineState) -> PipelineState:
     top_role = state["ranked_roles"][0]["role"] if state["ranked_roles"] else None
     state["recommended_jobs"] = scrape_jobs(top_role) if top_role else []
 
-    # No real course-recommendation function exists yet -- the F1 baseline's
-    # build_recommendation() (backend/research/f1_baseline.py) only ever
-    # returns recommended_courses=[] itself (a TODO for a future Coursera
-    # dataset), so there is nothing to wrap.
-    state["recommended_courses"] = []
+    # Deterministic skill-resource lookup (Step 8) driven off missing_skills
+    # -- same worst-first list Step 7 already computes, not a fresh scrape or
+    # role-keyed lookup, so this covers curated roles too (see
+    # skill_resources.py's docstring for why role-keyed onet_certifications.csv
+    # doesn't). Split by resource_type into the two separate state fields the
+    # frontend/report already expect.
+    resources = get_resources_for_missing_skills(state["missing_skills"])
+    state["recommended_certifications"] = [
+        r for r in resources if r["resource_type"] == "certification"
+    ]
+    state["recommended_courses"] = [r for r in resources if r["resource_type"] == "course"]
     return state
 
 
@@ -436,6 +452,7 @@ def _build_synthesis_payload(state: PipelineState) -> dict:
         ],
         "job_listings": state.get("recommended_jobs") or [],
         "recommended_courses": state.get("recommended_courses") or [],
+        "recommended_certifications": state.get("recommended_certifications") or [],
     }
 
 
@@ -479,14 +496,18 @@ def synthesize_report(state: PipelineState) -> PipelineState:
     # the existing Ollama/Mistral report function. That function already has
     # its own internal fallback to a deterministic template, so this single
     # call covers both the "ollama" and "fallback_template" outcomes. Passes
-    # the same recommended_jobs the Groq path would have used (via
-    # _build_synthesis_payload's job_listings), so the fallback report
-    # doesn't silently drop job data that was actually scraped this run.
+    # the same recommended_jobs/recommended_certifications/recommended_courses
+    # the Groq path would have used (via _build_synthesis_payload), so the
+    # fallback report doesn't silently drop data that was actually computed
+    # this run.
     ranked_roles = state.get("ranked_roles") or []
     top_role = ranked_roles[0]["role"] if ranked_roles else "your target role"
     readiness_score = ranked_roles[0]["readiness_score"] if ranked_roles else 0.0
     missing_skill_names = [m["skill"] for m in (state.get("missing_skills") or [])]
     user_skill_names = state.get("user_profile", {}).get("skill_names", [])
+    recommended_resources = (
+        (state.get("recommended_certifications") or []) + (state.get("recommended_courses") or [])
+    )
 
     report_result = generate_career_readiness_report(
         top_role,
@@ -494,6 +515,7 @@ def synthesize_report(state: PipelineState) -> PipelineState:
         missing_skill_names,
         user_skill_names,
         job_listings=state.get("recommended_jobs") or [],
+        recommended_resources=recommended_resources,
     )
     state["final_report"] = report_result["report"]
     state["report_source"] = "ollama" if report_result["is_ai_generated"] else "fallback_template"

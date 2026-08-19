@@ -132,27 +132,47 @@ def _format_job_listings_line(job_listings: list[dict]) -> str:
     return f"Relevant job openings currently include: {listed}."
 
 
+def _format_resources_line(resources: list[dict]) -> str:
+    """Same honest-or-empty framing as _format_job_listings_line() --
+    resources are the deterministic skill_resources.py lookup output, never
+    invents a certification/course that isn't in the list."""
+    if not resources:
+        return "No specific courses or certifications matched your missing skills yet."
+    listed = "; ".join(
+        f"{r['resource_name']} ({r['provider']})" for r in resources[:5]
+    )
+    return f"Specific resources to consider: {listed}."
+
+
 def generate_career_readiness_report(
     role: str,
     match_score: float,
     missing_skills: list[str],
     user_skill_names: list[str],
     job_listings: list[dict] | None = None,
+    recommended_resources: list[dict] | None = None,
 ) -> dict[str, Any]:
     best_fit_percent = round(match_score * 100, 3)
     top_missing_skills = ", ".join(missing_skills[:5]) if missing_skills else "advanced skills"
     top_user_skills = ", ".join(user_skill_names[:5]) if user_skill_names else "basic skills"
-    # None (the default) means the caller has no job-scraping context at all
-    # (/recommend/ott-report, or the relocated F1 baseline's
+    # None (the default) means the caller has no job-scraping/resource context
+    # at all (/recommend/ott-report, or the relocated F1 baseline's
     # build_recommendation) -- leave the report exactly as it was before
-    # job_listings existed. Only a real call site that scraped jobs this run
+    # these existed. Only a real call site that computed them this run
     # (pipeline.py) passes a list (possibly empty), which is when the honest
     # list-or-"none found" line should appear.
     job_listings_line = (
         _format_job_listings_line(job_listings) if job_listings is not None else ""
     )
+    resources_line = (
+        _format_resources_line(recommended_resources) if recommended_resources is not None else ""
+    )
 
-    fallback_report = f"Your best fit score for a {role} position is {best_fit_percent:.3f}%, ranking ahead of the other roles evaluated for you. You have a good foundation with your current skills but need to focus on: {top_missing_skills}. Start by learning one of these missing skills through targeted practice or courses."
+    fallback_report = f"Your best fit score for a {role} position is {best_fit_percent:.3f}%, reflecting how well your current skills align with what this role typically requires. You have a good foundation with your current skills but need to focus on: {top_missing_skills}."
+    if resources_line:
+        fallback_report += f" {resources_line}"
+    else:
+        fallback_report += " Start by learning one of these missing skills through targeted practice or courses."
     if job_listings_line:
         fallback_report += f" {job_listings_line}"
 
@@ -170,11 +190,18 @@ def generate_career_readiness_report(
         if job_listings_line
         else ""
     )
+    resources_prompt_section = (
+        f"\n{resources_line} Mention these specific resources plainly using only what's "
+        "stated above -- never invent a certification, course, or provider that isn't "
+        "given here.\n"
+        if resources_line
+        else ""
+    )
     prompt = f"""Write a 3-4 sentence personalized career fit report in second person for a {role} role.
-Your best fit score is {best_fit_percent:.3f}%. Quote this number exactly as given, to 3 decimal places -- do not round it further. This score shows how this role compares to the other roles evaluated for you -- it is NOT a percentage of skills you already have, and NOT a measure of how ready or prepared you are to start the job. Never use the words "readiness," "ready," or "prepared" to describe this score; call it a "best fit score" or "best fit rank" instead.
+Your best fit score is {best_fit_percent:.3f}%. Quote this number exactly as given, to 3 decimal places -- do not round it further. This score reflects how well your current skills align with what this specific role typically requires -- it is NOT a percentage of skills you already have, and NOT a comparison against any other role (only one role is evaluated here). Never use the words "readiness," "ready," or "prepared" to describe this score; call it a "best fit score" instead.
 Your matched skills include: {top_user_skills}.
 The missing skills you need are: {top_missing_skills}.
-{jobs_prompt_section}End with one actionable next step. Do not use bullet points."""
+{resources_prompt_section}{jobs_prompt_section}End with one actionable next step. Do not use bullet points."""
 
     try:
         response = requests.post(

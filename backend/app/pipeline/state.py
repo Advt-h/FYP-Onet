@@ -54,7 +54,12 @@ class PipelineState(TypedDict):
     # genuine-match classification applied. Kept for debugging only.
     _raw_skill_gaps: list[dict]
     recommended_jobs: list[dict]
-    recommended_courses: list[str]
+    # Deterministic skill-resource lookups (app/services/skill_resources.py)
+    # driven off missing_skills, split by resource_type -- {skill,
+    # resource_type, resource_name, provider} per entry. Never LLM-generated;
+    # the synthesis prompt narrates around this data, same as recommended_jobs.
+    recommended_courses: list[dict]
+    recommended_certifications: list[dict]
     final_report: str
     # Which path actually produced final_report: "groq" (primary LLM
     # succeeded), "ollama" (Groq unavailable/failed, local Mistral
@@ -87,6 +92,7 @@ def create_initial_state(resume_pdf_bytes: bytes, target_role: str | None = None
         _raw_skill_gaps=[],
         recommended_jobs=[],
         recommended_courses=[],
+        recommended_certifications=[],
         final_report="",
         report_source="",
         stage_errors={},

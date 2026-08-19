@@ -20,7 +20,7 @@ from app.schemas.schemas import (
     SkillCreate,
     SkillResponse,
 )
-from app.services.user_metadata_service import save_profile_fields
+from app.services.user_metadata_service import get_or_create_metadata, save_profile_fields
 
 
 router = APIRouter(prefix="/profile", tags=["profile"])
@@ -172,6 +172,34 @@ def get_skills(
     return list(seen.values())
 
 
+@router.get("/certifications")
+def get_extracted_certifications(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Resume-extracted certifications (certification_extractor.py, ~60%
+    real-world recall -- see NOTES.md's Step 2 entry). Best-effort, not
+    guaranteed complete; the frontend must frame this as "certifications we
+    found," never "your certifications," which would imply completeness the
+    extractor can't back up."""
+    metadata = get_or_create_metadata(db, current_user.id)
+    return {"certifications": metadata.extracted_certifications or []}
+
+
+@router.get("/education")
+def get_extracted_education(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Resume-extracted education entries (deterministic date-anchor
+    segmentation, section_extractor.py) -- distinct from the manually-typed
+    single-string UserProfile.education field. Same "we found," not "your,"
+    framing applies here too, since this is a best-effort resume parse, not
+    a user-confirmed record."""
+    metadata = get_or_create_metadata(db, current_user.id)
+    return {"education": metadata.extracted_education or []}
+
+
 @router.post("/projects", response_model=ProjectResponse)
 def add_project(
     project_in: ProjectCreate,
@@ -235,6 +263,12 @@ def reset_profile_data(
         metadata.ott_reg = None
         metadata.ott_tau = None
         metadata.ott_num_iters = None
+        # Now user-visible via GET /profile/certifications and
+        # GET /profile/education (Step 8) -- must be cleared on reset like
+        # every other resume-derived field above, or a reset profile would
+        # still show stale extracted data from before the reset.
+        metadata.extracted_certifications = None
+        metadata.extracted_education = None
 
     db.commit()
 

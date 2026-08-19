@@ -1,0 +1,94 @@
+skill,resource_type,resource_name,provider
+python,certification,PCEP - Certified Entry-Level Python Programmer,Python Institute
+pytorch,course,Introduction to Deep Learning with PyTorch,Udacity
+tensorflow,certification,TensorFlow Developer Certificate,Google/TensorFlow
+deep learning,course,Deep Learning Specialization,DeepLearning.AI (Coursera)
+neural networks,course,Neural Networks and Deep Learning,DeepLearning.AI (Coursera)
+mlops,course,Machine Learning Engineering for Production (MLOps) Specialization,DeepLearning.AI (Coursera)
+docker,certification,Docker Certified Associate (DCA),Docker/Mirantis
+kubernetes,certification,Certified Kubernetes Administrator (CKA),Linux Foundation/CNCF
+aws,certification,AWS Certified Cloud Practitioner,Amazon Web Services
+rag,course,Building and Evaluating Advanced RAG Applications,DeepLearning.AI (Coursera)
+vector databases,course,Vector Databases: from Embeddings to Applications,DeepLearning.AI (Coursera)
+langchain,course,LangChain for LLM Application Development,DeepLearning.AI (Coursera)
+prompt engineering,course,ChatGPT Prompt Engineering for Developers,DeepLearning.AI (Coursera)
+data preprocessing,course,Data Cleaning,Kaggle Learn
+cloud platforms,certification,AWS Certified Solutions Architect - Associate,Amazon Web Services
+scikit-learn,course,Supervised Machine Learning: Regression and Classification,DeepLearning.AI/Stanford (Coursera)
+sql,course,SQL for Data Science,UC Davis (Coursera)
+feature engineering,course,Feature Engineering,Kaggle Learn
+spark,certification,Databricks Certified Associate Developer for Apache Spark,Databricks
+java,certification,Oracle Certified Professional Java SE,Oracle
+statistical analysis,course,Statistics with Python Specialization,University of Michigan (Coursera)
+data modeling,course,Data Warehousing for Business Intelligence Specialization,University of Colorado (Coursera)
+huggingface transformers,course,Hugging Face NLP Course,Hugging Face
+llamaindex,course,Building Agentic RAG with LlamaIndex,DeepLearning.AI (Coursera)
+fine-tuning,course,Finetuning Large Language Models,DeepLearning.AI (Coursera)
+rlhf,course,Reinforcement Learning from Human Feedback,DeepLearning.AI (Coursera)
+langgraph,course,AI Agents in LangGraph,DeepLearning.AI (Coursera)
+evaluation frameworks,course,Automated Testing for LLMOps,DeepLearning.AI (Coursera)
+tool calling,course,Functions Tools and Agents with LangChain,DeepLearning.AI (Coursera)
+mlflow,course,MLflow official documentation and quickstart tutorials,MLflow (Databricks)
+kubeflow,course,Kubeflow official documentation and tutorials,Kubeflow.org
+airflow,course,Data Engineering with Apache Airflow,Udemy (Marc Lamberti)
+terraform,certification,HashiCorp Certified: Terraform Associate,HashiCorp
+ci/cd,course,Continuous Integration and Continuous Delivery (CI/CD),IBM (Coursera)
+model monitoring,course,Machine Learning Operations (MLOps): Getting Started,Google Cloud (Coursera)
+statistics,course,Introduction to Statistics,Stanford Online
+mathematical modeling,course,Mathematics for Machine Learning Specialization,Imperial College London (Coursera)
+research publications,course,Writing in the Sciences,Stanford Online (Coursera)
+c++,course,C++ For Everyone,University of California Santa Cruz (Coursera)
+hadoop,course,Big Data Specialization,UC San Diego (Coursera)
+opencv,course,OpenCV Bootcamp,OpenCV.org
+cnn,course,Convolutional Neural Networks,DeepLearning.AI (Coursera)
+image processing,course,Introduction to Computer Vision and Image Processing,IBM (Coursera)
+onnx,course,ONNX Runtime tutorials,Microsoft/ONNX.ai
+tensorrt,course,NVIDIA Deep Learning Institute: TensorRT,NVIDIA
+3d computer vision,course,First Principles of Computer Vision,Columbia University (Coursera)
+transformers,course,Natural Language Processing with Attention Models,DeepLearning.AI (Coursera)
+text classification,course,Natural Language Processing Specialization,DeepLearning.AI (Coursera)
+named entity recognition,course,Natural Language Processing Specialization,DeepLearning.AI (Coursera)
+sentiment analysis,course,Natural Language Processing Specialization,DeepLearning.AI (Coursera)
+tokenization,course,Hugging Face NLP Course,Hugging Face
+product roadmapping,course,Digital Product Management Specialization,University of Virginia (Coursera)
+a/b testing,course,A/B Testing,Google (Udacity)
+ml fundamentals,course,Machine Learning Specialization,DeepLearning.AI/Stanford (Coursera)
+data analysis,certification,Google Data Analytics Professional Certificate,Google (Coursera)
+model evaluation,course,Machine Learning Specialization,DeepLearning.AI/Stanford (Coursera)
+stakeholder management,course,Project Management Principles and Practices Specialization,UC Irvine (Coursera)
+system design,course,Grokking the System Design Interview,Educative
+ai architecture,course,Machine Learning Engineering for Production (MLOps) Specialization,DeepLearning.AI (Coursera)
+machine learning algorithms,course,Machine Learning Specialization,DeepLearning.AI/Stanford (Coursera)
+agentic workflows,course,Multi AI Agent Systems with crewAI,DeepLearning.AI (Coursera)
+security architecture,certification,CISSP (Certified Information Systems Security Professional),ISC2
+distributed systems,course,Cloud Computing Specialization,University of Illinois (Coursera)
+go,course,Learn How To Code: Google's Go (golang) Programming Language,Udemy
+feature store,course,Feast feature store tutorials,Feast/Tecton
+model registry,course,MLflow Model Registry documentation and tutorials,Databricks/MLflow
+etl,course,ETL and Data Pipelines with Shell Airflow and Kafka,IBM (Coursera)
+kafka,course,Apache Kafka Series,Udemy (Stephane Maarek)
+data quality,course,Data Engineering Big Data and Machine Learning on GCP Specialization,Google Cloud (Coursera)
+bias detection,course,Ethics of AI,University of Helsinki
+risk assessment,course,IT Risk Fundamentals,ISACA
+machine learning fundamentals,course,Machine Learning Specialization,DeepLearning.AI/Stanford (Coursera)
+regulatory compliance,course,AI Governance and Regulation,various
+fairness frameworks,course,Ethics of AI,University of Helsinki
+model auditing,course,Responsible AI Practices guide,Google AI
+stakeholder communication,course,Project Management Principles and Practices Specialization,UC Irvine (Coursera)
+git,course,Version Control with Git,Atlassian (Coursera)
+github,course,GitHub Foundations,GitHub
+linux,certification,CompTIA Linux+,CompTIA
+javascript,certification,JavaScript Algorithms and Data Structures,freeCodeCamp
+html,certification,Responsive Web Design,freeCodeCamp
+css,certification,Responsive Web Design,freeCodeCamp
+c#,course,C# Programming for Unity Game Development,Coursera (Unity)
+react,course,Front-End Web Development with React,Coursera (The Hong Kong University of Science and Technology)
+angular,course,Angular - The Complete Guide,Udemy
+node.js,course,Server-side Development with NodeJS Express and MongoDB,Coursera (The Hong Kong University of Science and Technology)
+django,course,Django for Everybody Specialization,University of Michigan (Coursera)
+flask,course,Building Web Applications in Django/Flask,various
+mysql,certification,Oracle MySQL Database Administration,Oracle
+postgresql,course,PostgreSQL for Everybody Specialization,University of Michigan (Coursera)
+mongodb,certification,MongoDB Certified Developer Associate,MongoDB
+rest api,course,APIs,Meta (Coursera)
+graphql,course,GraphQL: The Big Picture,Pluralsight

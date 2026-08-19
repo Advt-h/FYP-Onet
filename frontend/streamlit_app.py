@@ -362,6 +362,62 @@ def _render_skill_management_section():
             st.rerun()
 
 
+def _render_certifications_education_section():
+    st.subheader("Certifications & Education We Found")
+    st.caption(
+        "Best-effort extraction from your resume -- may be incomplete or "
+        "miss entries, especially for certifications. Not a confirmed record."
+    )
+
+    cert_response = api_request(
+        "GET",
+        "/profile/certifications",
+        headers=get_auth_headers(),
+        spinner_text="Loading certifications...",
+    )
+    certifications = []
+    if cert_response is not None and cert_response.status_code == 200:
+        certifications = cert_response.json().get("certifications", [])
+    elif cert_response is not None:
+        st.error(get_error_message(cert_response, "Could not load certifications"))
+
+    st.markdown("**Certifications we found**")
+    if certifications:
+        pills = []
+        for cert in certifications:
+            pill_html = (
+                f'<span style="background-color: #1e2a3a; border: 2px solid #00bcd4; '
+                f'border-radius: 12px; padding: 4px 12px; display: inline-block; '
+                f'margin: 4px 4px 4px 0; font-size: 14px;">{cert}</span>'
+            )
+            pills.append(pill_html)
+        st.markdown(" ".join(pills), unsafe_allow_html=True)
+    else:
+        st.write("No certifications found in your resume yet.")
+
+    edu_response = api_request(
+        "GET",
+        "/profile/education",
+        headers=get_auth_headers(),
+        spinner_text="Loading education...",
+    )
+    education_entries = []
+    if edu_response is not None and edu_response.status_code == 200:
+        education_entries = edu_response.json().get("education", [])
+    elif edu_response is not None:
+        st.error(get_error_message(edu_response, "Could not load education"))
+
+    st.markdown("**Education we found**")
+    if education_entries:
+        for entry in education_entries:
+            date_start = entry.get("date_start") or "?"
+            date_end = entry.get("date_end") or "?"
+            raw_text = entry.get("raw_text", "")
+            st.write(f"- ({date_start} – {date_end}) {raw_text}")
+    else:
+        st.write("No education entries found in your resume yet.")
+
+
 def show_onboarding():
     st.header("Onboarding")
     st.divider()
@@ -485,6 +541,9 @@ def show_onboarding():
 
     st.divider()
     _render_skill_management_section()
+
+    st.divider()
+    _render_certifications_education_section()
 
     st.divider()
     st.subheader("Target Role")
@@ -704,10 +763,28 @@ def display_recommendation(recommendation):
         else:
             st.info("No missing skills found.")
 
-    # Recommended Certifications: hidden until real data is available --
-    # recommended_certifications is currently always [] (recommender.py
-    # stub), so there's nothing to render. Data extraction above is left
-    # untouched; re-enabling this section later is just restoring this block.
+    # Recommended Certifications & Courses -- deterministic skill_resources.py
+    # lookups driven off missing_skills (Step 8), not a live search. Omitted
+    # entirely (no section shown) if nothing matched, rather than an empty
+    # "no results" box for a section the user never asked about explicitly.
+    if recommended_certifications or recommended_courses:
+        st.divider()
+        with st.container(border=True):
+            st.subheader("Recommended Certifications & Courses")
+            st.caption(
+                "Based on your top missing skills for this role -- not a "
+                "live search, and not every missing skill has a matched "
+                "resource yet."
+            )
+            for resource in recommended_certifications + recommended_courses:
+                kind = "Certification" if resource.get("resource_type") == "certification" else "Course"
+                resource_card_html = f"""
+                <div style="margin-bottom: 12px; padding: 12px; background-color: #0f1419; border-radius: 8px;">
+                    <div style="color: white; font-weight: bold; font-size: 15px;">{resource.get('resource_name', '')}</div>
+                    <div style="color: #8b949e; font-size: 13px; margin-top: 4px;">{kind} • {resource.get('provider', '')} • for {resource.get('skill', '')}</div>
+                </div>
+                """
+                st.markdown(resource_card_html, unsafe_allow_html=True)
 
     # Live Job Listings -- rendered from the same recommended_jobs data the
     # pipeline scraped once and fed into the AI report, not a fresh scrape.
@@ -749,9 +826,11 @@ def agent_pipeline_response_to_recommendation(data):
         "role": top.get("role"),
         "match_score": top.get("readiness_score"),
         "missing_skills": missing_skills,
-        "recommended_courses": [],
+        # Deterministic skill_resources.py lookups (Step 8) -- not stubs
+        # anymore, read straight from the backend response.
+        "recommended_courses": data.get("recommended_courses") or [],
         "recommended_projects": [],
-        "recommended_certifications": [],
+        "recommended_certifications": data.get("recommended_certifications") or [],
         "recommended_jobs": data.get("recommended_jobs") or [],
         "_is_ott": True,
         "_ott_matched_count": data.get("genuine_match_count"),

@@ -28,6 +28,7 @@ def _to_response(state: PipelineState) -> dict:
         "_raw_skill_gaps": state["_raw_skill_gaps"],
         "recommended_jobs": state["recommended_jobs"],
         "recommended_courses": state["recommended_courses"],
+        "recommended_certifications": state["recommended_certifications"],
         "final_report": state["final_report"],
         "report_source": state["report_source"],
         "stage_errors": state["stage_errors"],
