@@ -39,8 +39,17 @@ def save_profile_fields(
     career_goal: str | None,
     preferred_roles: str | None,
     preferred_location: str | None,
-    github_username: str | None = None,
 ) -> UserMetadata:
+    # github_username deliberately NOT written here anymore (Step 9 fix) --
+    # UserMetadata.github_username now means "the username GitHub data was
+    # last actually fetched under" (written solely by save_github_skills()
+    # below), distinct from UserProfile.github_username (the user's current
+    # desired value, saved separately by create_or_update_profile()). Writing
+    # the desired value here too made needs_github_refetch()'s username-change
+    # check compare metadata.github_username against itself -- always False,
+    # so a changed username never forced a refetch within the 24h TTL. See
+    # enrich_with_github_skills_tool() (pipeline.py), which now reads the
+    # desired username from UserProfile instead.
     metadata = get_or_create_metadata(db, user_id)
     metadata.name = name
     metadata.education = education
@@ -48,7 +57,6 @@ def save_profile_fields(
     metadata.career_goal = career_goal
     metadata.preferred_roles = preferred_roles
     metadata.preferred_location = preferred_location
-    metadata.github_username = github_username
 
     db.commit()
     db.refresh(metadata)

@@ -18,7 +18,7 @@ import requests
 from sqlalchemy.orm import Session
 
 from app.pipeline.state import PipelineState, create_initial_state
-from app.models.models import User
+from app.models.models import User, UserProfile, UserSkill
 from app.services.github_client import fetch_github_skill_text
 from app.services.job_scraper import scrape_jobs
 from app.services.recommender import (
@@ -289,9 +289,16 @@ def enrich_with_github_skills_tool(
     Merges GitHub-derived skills into state["extracted_skills"]/
     ["user_profile"] in place, so every downstream stage (OTT scoring
     included) sees one unified profile without needing to know GitHub was
-    ever involved -- not a second, parallel skill store."""
-    metadata = get_or_create_metadata(db, user.id)
-    username = metadata.github_username
+    ever involved -- not a second, parallel skill store.
+
+    Reads the DESIRED username from UserProfile.github_username, not
+    UserMetadata.github_username (Step 9 fix) -- the latter now means "last
+    username GitHub data was actually fetched under" (set only by
+    save_github_skills() below), so needs_github_refetch()'s username-change
+    comparison has two genuinely independent values to compare instead of
+    comparing metadata.github_username against itself."""
+    profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    username = profile.github_username if profile else None
     if not username:
         return state
 
@@ -299,9 +306,56 @@ def enrich_with_github_skills_tool(
         github_skills = _extract_github_skills(username)
         save_github_skills(db, user.id, username, github_skills)
     else:
+        metadata = get_or_create_metadata(db, user.id)
         github_skills = metadata.extracted_github_skills or []
 
     state["extracted_skills"] = _merge_skill_sources(state["extracted_skills"], github_skills)
+    state["user_profile"] = _build_user_profile(state["extracted_skills"])
+    return state
+
+
+def _manual_skills_as_matches(db: Session, user: User) -> list[dict]:
+    """Converts a user's manually-added skills (UserSkill rows with
+    source="manual_input", added via POST /profile/skills -- see
+    _render_skill_management_section() in streamlit_app.py) into the same
+    match-dict shape resume/GitHub skills already use, so
+    _merge_skill_sources() can fold them into the single unified profile OTT
+    scoring consumes. Previously these were saved to UserSkill and displayed
+    back to the user on the Onboarding page, but never reached scoring at
+    all -- adding a skill by hand had no effect on missing_skills/readiness_score
+    (see NOTES.md's Step 9 entry). tier=0/score=confidence*100: a skill the
+    user deliberately typed by hand is at least as confident a signal as an
+    exact ALIAS_MAP resume match, which is also tier 0."""
+    manual_skills = (
+        db.query(UserSkill)
+        .filter(UserSkill.user_id == user.id, UserSkill.source == "manual_input")
+        .all()
+    )
+    return [
+        {
+            "skill": skill.skill_name,
+            "tier": 0,
+            "method": "manual_input",
+            "score": (skill.confidence or 1.0) * 100,
+            "in_vocabulary": True,
+            "source": "manual",
+        }
+        for skill in manual_skills
+    ]
+
+
+@stage("enrich_with_manual_skills")
+def enrich_with_manual_skills_tool(state: PipelineState, db: Session, user: User) -> PipelineState:
+    """Cached-path only, mirrors enrich_with_github_skills_tool()'s db/user-
+    taking shape. A no-op if the user has no manually-added skills -- state
+    is left exactly as the prior stage produced it. Merges manual skills into
+    state["extracted_skills"]/["user_profile"] in place, same as GitHub, so
+    OTT scoring sees one unified profile regardless of source."""
+    manual_skills = _manual_skills_as_matches(db, user)
+    if not manual_skills:
+        return state
+
+    state["extracted_skills"] = _merge_skill_sources(state["extracted_skills"], manual_skills)
     state["user_profile"] = _build_user_profile(state["extracted_skills"])
     return state
 
@@ -587,6 +641,9 @@ def run_pipeline_cached(
     # if/else above rather than duplicated into each branch, since it applies
     # uniformly regardless of which resume-caching path was taken.
     state = enrich_with_github_skills_tool(state, db, user)
+    # Same reasoning, for manually-added skills (Step 9) -- a no-op if the
+    # user hasn't added any.
+    state = enrich_with_manual_skills_tool(state, db, user)
 
     state = _analyze_gaps_and_rank_roles_cached_tool(state, db, user)
     state = fetch_jobs_and_courses_tool(state)

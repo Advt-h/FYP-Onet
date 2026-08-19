@@ -74,6 +74,8 @@ def create_or_update_profile(
     db.commit()
     db.refresh(profile)
 
+    # github_username is saved on the UserProfile row above (profile_in.model_dump()),
+    # not passed to save_profile_fields() -- see its docstring for why (Step 9 fix).
     save_profile_fields(
         db=db,
         user_id=current_user.id,
@@ -83,7 +85,6 @@ def create_or_update_profile(
         career_goal=profile_in.career_goal,
         preferred_roles=", ".join(profile_in.preferred_roles),
         preferred_location=profile_in.preferred_location,
-        github_username=profile_in.github_username,
     )
 
     return profile

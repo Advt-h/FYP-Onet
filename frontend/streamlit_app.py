@@ -30,6 +30,9 @@ if "is_logged_in" not in st.session_state:
 if "recommendation_result" not in st.session_state:
     st.session_state.recommendation_result = None
 
+if "recommendation_diff" not in st.session_state:
+    st.session_state.recommendation_diff = None
+
 if "selected_page" not in st.session_state:
     st.session_state.selected_page = "Onboarding"
 
@@ -175,6 +178,7 @@ def clear_profile_session_data():
         "recommendation",
         "recommendations",
         "recommendation_result",
+        "recommendation_diff",
         "extracted_skills",
         "resume_bytes",
         "resume_filename",
@@ -844,6 +848,10 @@ def agent_pipeline_response_to_recommendation(data):
         # not "user matched nothing." Lets the UI show an honest message
         # instead of a contradictory 0.000%-plus-no-missing-skills combo.
         "_no_catalog_skill_data": bool(ranked_roles) and not raw_skill_gaps,
+        # Step 9: skill-name snapshot at generation time, for staleness
+        # detection in show_recommendation() -- compared against a fresh
+        # GET /profile/skills read on later renders.
+        "_skill_names_snapshot": data.get("user_profile", {}).get("skill_names", []),
         "final_report": data.get("final_report", ""),
         "report_source": data.get("report_source", ""),
     }
@@ -865,6 +873,85 @@ def has_valid_backend_cache():
 
     cache_state = response.json()
     return bool(cache_state.get("extracted_skills_populated") and cache_state.get("resume_hash"))
+
+
+def _current_skill_names_signature():
+    """Best-effort current skill-name list, for staleness comparison against
+    a generated recommendation's _skill_names_snapshot. Reads GET
+    /profile/skills, which covers resume-derived and manually-added skills
+    (both write to the UserSkill table -- see /resume/upload and
+    POST /profile/skills) but NOT GitHub-derived skills, which live only in
+    UserMetadata.extracted_github_skills and are never written to UserSkill.
+    A GitHub-only change (e.g. new repos since the last 24h sync) won't
+    trigger the staleness banner below -- a known, disclosed gap rather than
+    a silent claim of full coverage. Returns None on a request failure, so
+    callers can skip the comparison rather than false-flag staleness."""
+    response = api_request(
+        "GET",
+        "/profile/skills",
+        headers=get_auth_headers(),
+        spinner_text="Checking for skill changes...",
+    )
+    if response is None or response.status_code != 200:
+        return None
+    return [skill.get("skill_name", "") for skill in response.json()]
+
+
+def _build_recommendation_diff(previous, new):
+    """Session-level before/after comparison -- no persistence, just diffs
+    the outgoing recommendation_result (still in session_state right before
+    being overwritten) against the freshly generated one. Only meaningful
+    when both are for the same role; a role switch is a different question,
+    not "progress," so no diff is shown across a role change. Returns None
+    if there's nothing to compare or nothing actually changed."""
+    if not previous or not new:
+        return None
+    if previous.get("role") != new.get("role"):
+        return None
+
+    previous_score = previous.get("match_score")
+    new_score = new.get("match_score")
+    score_delta = None
+    if previous_score is not None and new_score is not None:
+        score_delta = (new_score - previous_score) * 100
+
+    previous_missing = {gap["skill"] for gap in (previous.get("missing_skills") or [])}
+    new_missing = {gap["skill"] for gap in (new.get("missing_skills") or [])}
+    resolved = sorted(previous_missing - new_missing)
+    newly_missing = sorted(new_missing - previous_missing)
+
+    nothing_changed = (
+        (score_delta is None or abs(score_delta) < 0.001)
+        and not resolved
+        and not newly_missing
+    )
+    if nothing_changed:
+        return None
+
+    return {
+        "score_delta": score_delta,
+        "missing_before": len(previous_missing),
+        "missing_after": len(new_missing),
+        "resolved": resolved,
+        "newly_missing": newly_missing,
+    }
+
+
+def _render_recommendation_diff(diff):
+    with st.container(border=True):
+        st.subheader("What Changed Since Your Last Recommendation")
+        parts = []
+        if diff["score_delta"] is not None:
+            if diff["score_delta"] > 0:
+                parts.append(f"Best fit score up {abs(diff['score_delta']):.3f} points")
+            elif diff["score_delta"] < 0:
+                parts.append(f"Best fit score down {abs(diff['score_delta']):.3f} points")
+        parts.append(f"Missing skills: {diff['missing_before']} → {diff['missing_after']}")
+        st.write(" · ".join(parts))
+        if diff["resolved"]:
+            st.success(f"Resolved: {', '.join(diff['resolved'])}")
+        if diff["newly_missing"]:
+            st.info(f"Newly showing as missing: {', '.join(diff['newly_missing'])}")
 
 
 def show_recommendation():
@@ -906,7 +993,32 @@ def show_recommendation():
 
     recommendation = st.session_state.recommendation_result
 
+    # Step 9: staleness detection. Role mismatch is free (already have both
+    # values); skill-set mismatch costs one extra /profile/skills call, so
+    # only make it when there's an actual recommendation to compare against.
+    if recommendation:
+        role_changed = recommendation.get("role") != target_role
+        skills_changed = False
+        if not role_changed:
+            current_skills = _current_skill_names_signature()
+            snapshot = recommendation.get("_skill_names_snapshot")
+            if current_skills is not None and snapshot is not None:
+                skills_changed = set(current_skills) != set(snapshot)
+
+        if role_changed:
+            st.warning(
+                f"This recommendation is for **{recommendation.get('role')}**, but "
+                f"**{target_role}** is now selected. Click 'Generate Recommendation' "
+                "below to refresh it."
+            )
+        elif skills_changed:
+            st.warning(
+                "Your skills have changed since this recommendation was generated. "
+                "Click 'Generate Recommendation' below to refresh it."
+            )
+
     if st.button("Generate Recommendation", disabled=not is_catalog_role):
+        previous_recommendation = st.session_state.recommendation_result
         data = {"target_role": target_role}
         request_kwargs = {
             "headers": get_auth_headers(),
@@ -940,14 +1052,23 @@ def show_recommendation():
             if payload.get("ranked_roles"):
                 recommendation = agent_pipeline_response_to_recommendation(payload)
                 st.session_state.recommendation_result = recommendation
+                st.session_state.recommendation_diff = _build_recommendation_diff(
+                    previous_recommendation, recommendation
+                )
             else:
                 st.session_state.recommendation_result = None
+                st.session_state.recommendation_diff = None
                 recommendation = None
                 st.info("No recommendations found for that role selection.")
         elif response is not None:
             st.error(get_error_message(response, "Could not generate recommendation"))
 
     if recommendation:
+        diff = st.session_state.get("recommendation_diff")
+        if diff:
+            st.divider()
+            _render_recommendation_diff(diff)
+
         recommendation["career_readiness_report"] = ""
         st.divider()
         display_recommendation(recommendation)
