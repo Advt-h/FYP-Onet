@@ -1,6 +1,8 @@
 import time
 
-from app.services.recommender import evaluate_roles_ott
+from app.services.recommender import evaluate_roles_ott, get_role_skills_and_weights, resolve_soc_code
+from app.services.role_scoring import score_role_for_user
+from app.taxonomy.curated_roles import is_curated_role
 
 USER_SKILLS = ["Python", "Django", "Postgres", "Excel", "Adobe Photoshop"]
 TARGET_ROLE = "Software Developers"
@@ -118,6 +120,36 @@ def main() -> None:
     else:
         print("  -> Consistency check FAILED: single-role and all-roles runs diverged for the same role.\n")
 
+    # Step 6 (OTT split): score_role_for_user() (product path, app/services/
+    # role_scoring.py -> app/ott/role_fit.py's shared kernel) must produce the
+    # exact same result as evaluate_roles_ott(target_role=...) (paper path,
+    # locked above) for the same role, when fed the same catalog-sourced
+    # inputs via get_role_skills_and_weights() -- both now bottom out in the
+    # same score_skills_against_role() call, so this should match bit-for-bit.
+    product_soc_code = None if is_curated_role(TARGET_ROLE) else resolve_soc_code(TARGET_ROLE)
+    product_required_skills, product_importance_weights = get_role_skills_and_weights(
+        TARGET_ROLE, product_soc_code
+    )
+    product_entry = score_role_for_user(
+        TARGET_ROLE, product_required_skills, USER_SKILLS, product_importance_weights,
+        reg=0.02, tau=1.0, num_iters=1000,
+    )
+
+    print(f"Product-path consistency check: score_role_for_user() vs. paper's evaluate_roles_ott(target_role=...) for '{TARGET_ROLE}'")
+    print(f"  paper readiness_score:   {single_entry['readiness_score']}")
+    print(f"  product readiness_score: {product_entry['readiness_score']}")
+    product_scores_match = single_entry["readiness_score"] == product_entry["readiness_score"]
+    product_gaps_match = single_entry["skill_gaps"] == product_entry["skill_gaps"]
+    product_diagnostics_match = single_entry["transport_diagnostics"] == product_entry["transport_diagnostics"]
+    print(f"  readiness_score matches exactly: {product_scores_match}")
+    print(f"  skill_gaps matches exactly: {product_gaps_match}")
+    print(f"  transport_diagnostics matches exactly: {product_diagnostics_match}")
+    product_consistency_check_passed = product_scores_match and product_gaps_match and product_diagnostics_match
+    if product_consistency_check_passed:
+        print("  -> Product-path consistency check PASSED.\n")
+    else:
+        print("  -> Product-path consistency check FAILED: score_role_for_user() diverged from evaluate_roles_ott() for the same role.\n")
+
     print(f"Wall clock for full {len(all_results)}-occupation run: {elapsed:.2f}s")
     if elapsed > 5.0:
         print(
@@ -147,8 +179,9 @@ def main() -> None:
     print("=" * 70)
     print("SUMMARY")
     print("=" * 70)
-    print(f"  Group-average sanity check: {'PASSED' if group_check_passed else 'FAILED'} (gap={group_gap:.4f}, margin={GROUP_GAP_MARGIN})")
-    print(f"  Consistency check:          {'PASSED' if consistency_check_passed else 'FAILED'}")
+    print(f"  Group-average sanity check:  {'PASSED' if group_check_passed else 'FAILED'} (gap={group_gap:.4f}, margin={GROUP_GAP_MARGIN})")
+    print(f"  Consistency check:           {'PASSED' if consistency_check_passed else 'FAILED'}")
+    print(f"  Product-path consistency:    {'PASSED' if product_consistency_check_passed else 'FAILED'}")
 
 
 def run_reg_sensitivity_recheck(reg_values: list[float]) -> None:

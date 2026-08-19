@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.embeddings.skill_cache import get_skill_embedding
 from app.models.models import User, UserSkill
+from app.ott.role_fit import _cosine_distance_matrix, score_skills_against_role
 from app.ott.sinkhorn import build_importance_weighted_cost, compute_skill_gaps, sinkhorn_unbalanced
 from app.taxonomy.curated_roles import (
     get_curated_role_skills,
@@ -203,19 +204,30 @@ The missing skills you need are: {top_missing_skills}.
 # for the validated standalone algorithm this reuses.
 
 
-def _cosine_distance_matrix(source_embeddings: np.ndarray, target_embeddings: np.ndarray) -> np.ndarray:
-    source_norms = np.linalg.norm(source_embeddings, axis=1, keepdims=True)
-    target_norms = np.linalg.norm(target_embeddings, axis=1, keepdims=True)
-    similarity = (source_embeddings @ target_embeddings.T) / (source_norms @ target_norms.T)
-    return 1 - similarity
-
-
 _TIMING_STAGE_LABELS = {
     "skills_lookup": "Required skills + importance weights (O*NET lookup)",
     "embeddings": "Embedding lookups + cost matrix construction",
     "sinkhorn": "sinkhorn_unbalanced()",
     "gaps_and_score": "compute_skill_gaps() + score aggregation",
 }
+
+
+def get_role_skills_and_weights(role: str, soc_code: str | None) -> tuple[list[str], np.ndarray | None]:
+    """Resolve a catalog role (curated or O*NET) to its required-skill list and
+    importance weights -- the catalog-data-sourcing step, kept separate from
+    the catalog-agnostic scoring kernel in app/ott/role_fit.py. Verbatim
+    extraction of what used to be inline at the top of _evaluate_role_ott();
+    also used directly by app/pipeline/pipeline.py's product-side single-role
+    path (_score_catalog_role()) so both the paper and product wrappers source
+    catalog inputs identically. See NOTES.md's Step 6 entry."""
+    required_skills = get_required_skills_for_role(role)
+    if not required_skills:
+        importance_weights = None
+    elif is_curated_role(role):
+        importance_weights = get_importance_weights_for_curated_role(role, required_skills)
+    else:
+        importance_weights = get_importance_weights_for_skills(soc_code, required_skills)
+    return required_skills, importance_weights
 
 
 def _evaluate_role_ott(
@@ -232,71 +244,12 @@ def _evaluate_role_ott(
             timing_accumulator[stage] = timing_accumulator.get(stage, 0.0) + elapsed
 
     stage_start = time.perf_counter()
-    required_skills = get_required_skills_for_role(role)
-    if not required_skills:
-        importance_weights = None
-    elif is_curated_role(role):
-        importance_weights = get_importance_weights_for_curated_role(role, required_skills)
-    else:
-        importance_weights = get_importance_weights_for_skills(soc_code, required_skills)
+    required_skills, importance_weights = get_role_skills_and_weights(role, soc_code)
     record_stage("skills_lookup", time.perf_counter() - stage_start)
 
-    if not required_skills:
-        return {
-            "role": role,
-            "readiness_score": 0.0,
-            "uncapped_avg_fulfillment": 0.0,
-            "skill_gaps": [],
-            "transport_diagnostics": {"iterations_run": 0, "converged": True},
-        }
-
-    stage_start = time.perf_counter()
-    user_embeddings = np.array([get_skill_embedding(skill) for skill in user_skill_names])
-    required_embeddings = np.array([get_skill_embedding(skill) for skill in required_skills])
-    distances = _cosine_distance_matrix(user_embeddings, required_embeddings)
-    cost_matrix = build_importance_weighted_cost(distances, importance_weights)
-    record_stage("embeddings", time.perf_counter() - stage_start)
-
-    n_user = len(user_skill_names)
-    n_required = len(required_skills)
-    source_weights = np.full(n_user, 1 / n_user)
-    target_weights = np.full(n_required, 1 / n_required)
-
-    stage_start = time.perf_counter()
-    transport_plan, diagnostics = sinkhorn_unbalanced(
-        cost_matrix, source_weights, target_weights, reg=reg, tau=tau, num_iters=num_iters, return_diagnostics=True
+    return score_skills_against_role(
+        role, required_skills, importance_weights, user_skill_names, reg, tau, num_iters, timing_accumulator
     )
-    record_stage("sinkhorn", time.perf_counter() - stage_start)
-
-    stage_start = time.perf_counter()
-    skill_gaps = compute_skill_gaps(transport_plan, target_weights, required_skills)
-    gap_by_skill = {entry["skill"]: entry for entry in skill_gaps}
-
-    weight_sum = float(np.sum(importance_weights))
-    if weight_sum > 0:
-        capped_weighted_fulfillment = sum(
-            weight * min(1.0, gap_by_skill[skill]["fulfillment_ratio"])
-            for weight, skill in zip(importance_weights, required_skills)
-        )
-        uncapped_weighted_fulfillment = sum(
-            weight * gap_by_skill[skill]["fulfillment_ratio"]
-            for weight, skill in zip(importance_weights, required_skills)
-        )
-        readiness_score = capped_weighted_fulfillment / weight_sum
-        uncapped_avg_fulfillment = uncapped_weighted_fulfillment / weight_sum
-    else:
-        readiness_score = 0.0
-        uncapped_avg_fulfillment = 0.0
-    readiness_score = float(np.clip(readiness_score, 0.0, 1.0))
-    record_stage("gaps_and_score", time.perf_counter() - stage_start)
-
-    return {
-        "role": role,
-        "readiness_score": readiness_score,
-        "uncapped_avg_fulfillment": float(uncapped_avg_fulfillment),
-        "skill_gaps": skill_gaps,
-        "transport_diagnostics": diagnostics,
-    }
 
 
 def evaluate_roles_ott(

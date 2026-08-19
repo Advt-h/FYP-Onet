@@ -26,9 +26,12 @@ from app.services.recommender import (
     evaluate_roles_ott,
     generate_career_readiness_report,
     get_ott_missing_skills_for_role,
+    get_role_skills_and_weights,
+    resolve_soc_code,
 )
 from app.services.resume_parser import extract_text_from_pdf
 from app.services.resume_profile import ParsedResumeProfile, SkillMatch, build_resume_profile
+from app.services.role_scoring import score_role_for_user
 from app.services.section_detector import detect_sections
 from app.services.skill_extractor import extract_skills_with_skillner
 from app.services.user_metadata_service import (
@@ -44,6 +47,7 @@ from app.services.user_metadata_service import (
     save_github_skills,
     save_ott_results,
 )
+from app.taxonomy.curated_roles import is_curated_role
 
 # Same defaults evaluate_roles_ott() already uses -- named here only so the
 # cached path's needs_ott_recompute()/save_ott_results() cache-key checks
@@ -292,6 +296,33 @@ def enrich_with_github_skills_tool(
     return state
 
 
+def _score_catalog_role(target_role: str, skill_names: list[str]) -> list[dict]:
+    """Single-role product path: resolves target_role's required skills/
+    weights from the catalog (get_role_skills_and_weights() -- the only
+    implemented skill-list source today, see NOTES.md's Step 5 entry on the
+    deferred manual-add stub) and scores them via the catalog-agnostic
+    score_role_for_user(), not evaluate_roles_ott() -- that function stays
+    reserved for the paper's catalog-wide benchmark (see NOTES.md's Step 6
+    entry). Mirrors evaluate_roles_ott(target_role=...)'s own resolution
+    exactly (same is_curated_role()/resolve_soc_code() branch, same
+    get_role_skills_and_weights() call), so results are bit-identical --
+    verified by test_recommender_ott_standalone.py's consistency check.
+    Returns [] for an unresolvable target_role, same as evaluate_roles_ott()."""
+    if is_curated_role(target_role):
+        soc_code = None
+    else:
+        soc_code = resolve_soc_code(target_role)
+        if soc_code is None:
+            return []
+
+    required_skills, importance_weights = get_role_skills_and_weights(target_role, soc_code)
+    result = score_role_for_user(
+        target_role, required_skills, skill_names, importance_weights,
+        reg=OTT_REG, tau=OTT_TAU, num_iters=OTT_NUM_ITERS,
+    )
+    return [result]
+
+
 def _populate_gap_analysis(state: PipelineState, skill_names: list[str], ranked_roles: list[dict]) -> PipelineState:
     """Shared by both the uncached and cached rank/gap stages so the two
     paths can never drift apart on how missing_skills/genuine_match_count
@@ -321,10 +352,16 @@ def _populate_gap_analysis(state: PipelineState, skill_names: list[str], ranked_
 @stage("analyze_gaps_and_rank_roles")
 def analyze_gaps_and_rank_roles_tool(state: PipelineState) -> PipelineState:
     skill_names = state["user_profile"].get("skill_names", [])
-    # target_role=None (the default) preserves the original rank-all-38
-    # behavior; a specific name scores/returns just that one role, per
-    # evaluate_roles_ott()'s own existing target_role parameter.
-    ranked_roles = evaluate_roles_ott(skill_names, target_role=state.get("target_role"))
+    target_role = state.get("target_role")
+    # target_role=None (the default) preserves the original rank-all-42
+    # catalog-wide behavior via the paper's evaluate_roles_ott(); a specific
+    # name goes through the product path (_score_catalog_role()) instead --
+    # see NOTES.md's Step 6 entry for why evaluate_roles_ott() itself no
+    # longer handles the single-role case.
+    if target_role:
+        ranked_roles = _score_catalog_role(target_role, skill_names)
+    else:
+        ranked_roles = evaluate_roles_ott(skill_names)
     return _populate_gap_analysis(state, skill_names, ranked_roles)
 
 
@@ -333,9 +370,9 @@ def _get_cached_or_fresh_ott_ranking(db: Session, user: User, skill_names: list[
     Only used for the no-target_role case (e.g. run_pipeline()'s uncached
     path, or future catalog-wide research use) -- the product's single-role
     flow scores just the requested role directly instead, via
-    evaluate_roles_ott(target_role=...) in the caller below. Reuses the
-    existing, previously-unwired needs_ott_recompute()/save_ott_results()
-    functions from user_metadata_service.py as-is."""
+    _score_catalog_role() in the caller below. Reuses the existing,
+    previously-unwired needs_ott_recompute()/save_ott_results() functions
+    from user_metadata_service.py as-is."""
     if needs_ott_recompute(db, user.id, OTT_REG, OTT_TAU, OTT_NUM_ITERS):
         ranked_roles = evaluate_roles_ott(skill_names, reg=OTT_REG, tau=OTT_TAU, num_iters=OTT_NUM_ITERS)
         save_ott_results(db, user.id, ranked_roles, OTT_REG, OTT_TAU, OTT_NUM_ITERS)
@@ -351,12 +388,10 @@ def _analyze_gaps_and_rank_roles_cached_tool(state: PipelineState, db: Session, 
     target_role = state.get("target_role")
 
     if target_role:
-        # Score only the requested role -- evaluate_roles_ott() already
-        # returns [] for an unresolvable target_role, so no separate
-        # validity check is needed here.
-        ranked_roles = evaluate_roles_ott(
-            skill_names, target_role=target_role, reg=OTT_REG, tau=OTT_TAU, num_iters=OTT_NUM_ITERS
-        )
+        # Score only the requested role via the product path --
+        # _score_catalog_role() already returns [] for an unresolvable
+        # target_role, so no separate validity check is needed here.
+        ranked_roles = _score_catalog_role(target_role, skill_names)
     else:
         ranked_roles = _get_cached_or_fresh_ott_ranking(db, user, skill_names)
 
