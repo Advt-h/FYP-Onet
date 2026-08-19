@@ -42,6 +42,9 @@ if "resume_filename" not in st.session_state:
 if "target_role_selection" not in st.session_state:
     st.session_state.target_role_selection = None
 
+if "target_role_is_catalog" not in st.session_state:
+    st.session_state.target_role_is_catalog = False
+
 
 def get_auth_headers():
     if not st.session_state.access_token:
@@ -176,6 +179,8 @@ def clear_profile_session_data():
         "resume_bytes",
         "resume_filename",
         "target_role_selection",
+        "target_role_is_catalog",
+        "target_role_mode",
     ]
 
     for key in keys_to_clear:
@@ -485,15 +490,50 @@ def show_onboarding():
     st.subheader("Target Role")
     st.caption("Choose the role to evaluate your skills against on the Recommendation page.")
     role_categories = load_available_roles()
-    current_selection = st.session_state.get("target_role_selection")
-    default_index = role_categories.index(current_selection) if current_selection in role_categories else None
-    selected = st.selectbox(
-        "Target role",
-        role_categories,
-        index=default_index,
-        placeholder="Select a role...",
+
+    if "target_role_mode" not in st.session_state:
+        st.session_state.target_role_mode = "Pick from catalog"
+
+    mode = st.radio(
+        "Role source",
+        ["Pick from catalog", "My role isn't listed"],
+        key="target_role_mode",
+        horizontal=True,
     )
-    st.session_state.target_role_selection = selected
+
+    if mode == "Pick from catalog":
+        current_selection = st.session_state.get("target_role_selection")
+        default_index = role_categories.index(current_selection) if current_selection in role_categories else None
+        selected = st.selectbox(
+            "Target role",
+            role_categories,
+            index=default_index,
+            placeholder="Select a role...",
+        )
+        st.session_state.target_role_selection = selected
+        st.session_state.target_role_is_catalog = selected is not None
+    else:
+        manual_default = (
+            st.session_state.get("target_role_selection") or ""
+            if not st.session_state.get("target_role_is_catalog")
+            else ""
+        )
+        manual_role = st.text_input(
+            "Type your target role",
+            value=manual_default,
+            key="target_role_manual_text",
+            placeholder="e.g. Site Reliability Engineer",
+        )
+        typed_role = manual_role.strip() or None
+        st.session_state.target_role_selection = typed_role
+        st.session_state.target_role_is_catalog = False
+        if typed_role:
+            st.warning(
+                "This role isn't in our curated catalog, so best-fit scoring "
+                "isn't available for it yet. It will be saved here, but "
+                "'Generate Recommendation' stays disabled until catalog "
+                "coverage expands to include it."
+            )
 
     st.divider()
     _render_cache_debug_section()
@@ -728,6 +768,8 @@ def show_recommendation():
         st.warning("Choose a target role on the Onboarding page first.")
         return
 
+    is_catalog_role = st.session_state.get("target_role_is_catalog", False)
+
     resume_caption = (
         st.session_state.resume_filename
         if has_resume_this_session
@@ -735,9 +777,16 @@ def show_recommendation():
     )
     st.caption(f"Evaluating: {target_role}  •  Resume: {resume_caption}")
 
+    if not is_catalog_role:
+        st.warning(
+            "Best-fit scoring is only available for roles in our curated "
+            "catalog right now. Go back to Onboarding and pick a catalog "
+            "role to generate a recommendation."
+        )
+
     recommendation = st.session_state.recommendation_result
 
-    if st.button("Generate Recommendation"):
+    if st.button("Generate Recommendation", disabled=not is_catalog_role):
         data = {"target_role": target_role}
         request_kwargs = {
             "headers": get_auth_headers(),
