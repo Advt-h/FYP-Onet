@@ -341,16 +341,23 @@ def get_ott_missing_skills_for_role(
     available match cost as auxiliary data, then sorts by fulfillment_ratio
     ascending -- genuinely underserved skills first, not merely low-cost
     ones.
-    """
-    soc_code = resolve_soc_code(role)
-    if soc_code is None:
-        return []
 
-    required_skills = get_required_skills_for_role(role)
+    Resolves required_skills/importance_weights via get_role_skills_and_weights()
+    (same as _evaluate_role_ott()/_score_catalog_role()) so this works for
+    curated roles too -- previously gated on resolve_soc_code() is None, which
+    is always true for curated roles (they have no soc_code by design) and
+    silently returned [] for all 12 of them regardless of actual skill gaps.
+    """
+    if is_curated_role(role):
+        soc_code = None
+    else:
+        soc_code = resolve_soc_code(role)
+        if soc_code is None:
+            return []
+
+    required_skills, importance_weights = get_role_skills_and_weights(role, soc_code)
     if not required_skills or not user_skill_names:
         return []
-
-    importance_weights = get_importance_weights_for_skills(soc_code, required_skills)
 
     user_embeddings = np.array([get_skill_embedding(s) for s in user_skill_names])
     required_embeddings = np.array([get_skill_embedding(s) for s in required_skills])
@@ -400,16 +407,21 @@ def count_genuine_skill_matches(
     `close_cost_threshold` -- i.e. a real close match, not accumulated
     noise. This is intentionally stricter than, and independent of, the
     Missing Skills list's fulfillment_ratio threshold.
-    """
-    soc_code = resolve_soc_code(role)
-    if soc_code is None:
-        return []
 
-    required_skills = get_required_skills_for_role(role)
+    Resolves required_skills/importance_weights via get_role_skills_and_weights()
+    for the same reason get_ott_missing_skills_for_role() above does -- see its
+    docstring for the curated-role bug this fixes.
+    """
+    if is_curated_role(role):
+        soc_code = None
+    else:
+        soc_code = resolve_soc_code(role)
+        if soc_code is None:
+            return []
+
+    required_skills, importance_weights = get_role_skills_and_weights(role, soc_code)
     if not required_skills or not user_skill_names:
         return []
-
-    importance_weights = get_importance_weights_for_skills(soc_code, required_skills)
 
     user_embeddings = np.array([get_skill_embedding(s) for s in user_skill_names])
     required_embeddings = np.array([get_skill_embedding(s) for s in required_skills])

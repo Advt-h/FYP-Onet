@@ -632,6 +632,7 @@ def display_recommendation(recommendation):
     recommended_courses = recommendation.get("recommended_courses", [])
     recommended_projects = recommendation.get("recommended_projects", [])
     recommended_certifications = recommendation.get("recommended_certifications", [])
+    no_catalog_skill_data = recommendation.get("_no_catalog_skill_data", False)
 
     career_readiness_report = recommendation.get("career_readiness_report", "")
     if career_readiness_report:
@@ -648,32 +649,56 @@ def display_recommendation(recommendation):
 
         st.divider()
 
-        st.subheader("Best Fit Rank" if is_ott else "Match Score")
-        if match_score is None:
-            st.write("Not available")
-        else:
-            st.progress(match_score / 100)
-            st.metric(
-                label="Best Fit Rank" if is_ott else "Match Score",
-                value=f"{match_score:.3f}%",
+        if no_catalog_skill_data:
+            st.warning(
+                "This role doesn't have enough skill data in our catalog yet "
+                "to generate a best-fit score or skill-gap breakdown."
             )
-            if is_ott:
-                st.caption(
-                    "Optimal-transport fit score for this role, based on your "
-                    "extracted skills -- not an absolute readiness percentage."
+        else:
+            st.subheader("Best Fit Rank" if is_ott else "Match Score")
+            if match_score is None:
+                st.write("Not available")
+            else:
+                st.progress(match_score / 100)
+                st.metric(
+                    label="Best Fit Rank" if is_ott else "Match Score",
+                    value=f"{match_score:.3f}%",
                 )
-                matched = recommendation.get("_ott_matched_count")
-                required = recommendation.get("_ott_required_count")
-                if matched is not None and required is not None:
-                    st.write(f"**{matched} of {required}** required skills directly matched")
+                if is_ott:
+                    st.caption(
+                        "Optimal-transport fit score for this role, based on your "
+                        "extracted skills -- not an absolute readiness percentage."
+                    )
+                    matched = recommendation.get("_ott_matched_count")
+                    required = recommendation.get("_ott_required_count")
+                    if matched is not None and required is not None:
+                        st.write(f"**{matched} of {required}** required skills directly matched")
 
     st.divider()
     with st.container(border=True):
         st.subheader("Missing Skills")
-        if missing_skills:
+        if no_catalog_skill_data:
+            st.info("No skill-gap data available for this role yet.")
+        elif missing_skills:
+            st.caption("Sorted with the least-covered skills first.")
             skill_pills = []
-            for skill in missing_skills:
-                pill_html = f'<span style="background-color: #1a1a2e; border: 1px solid #00bcd4; border-radius: 8px; padding: 6px 12px; display: inline-block; margin: 4px 4px 4px 0; color: white; font-size: 14px;">{skill}</span>'
+            for gap in missing_skills:
+                skill = gap.get("skill", "")
+                fulfillment_ratio = gap.get("fulfillment_ratio")
+                # Two bands, not a raw percentage -- fulfillment_ratio is an
+                # embedding-transport coverage signal, not a literal "percent
+                # of this skill you have," so a bucketed label is more honest
+                # than implying that level of precision.
+                if fulfillment_ratio is not None and fulfillment_ratio >= 0.5:
+                    label, color = "partially covered", "#4a3a00"
+                else:
+                    label, color = "largely missing", "#3a1414"
+                pill_html = (
+                    f'<span style="background-color: {color}; border: 1px solid #00bcd4; '
+                    f'border-radius: 8px; padding: 6px 12px; display: inline-block; '
+                    f'margin: 4px 4px 4px 0; color: white; font-size: 14px;">{skill} '
+                    f'<span style="opacity: 0.75; font-size: 12px;">({label})</span></span>'
+                )
                 skill_pills.append(pill_html)
             st.markdown(" ".join(skill_pills), unsafe_allow_html=True)
         else:
@@ -710,8 +735,15 @@ def display_recommendation(recommendation):
 def agent_pipeline_response_to_recommendation(data):
     ranked_roles = data.get("ranked_roles") or []
     top = ranked_roles[0] if ranked_roles else {}
-    missing_skills = [gap["skill"] for gap in (data.get("missing_skills") or [])[:10]]
-    required_count = len(data.get("_raw_skill_gaps") or []) or None
+    raw_skill_gaps = data.get("_raw_skill_gaps") or []
+    # Kept as {skill, fulfillment_ratio} pairs (not just skill names) so the
+    # Missing Skills display can show real gradation -- get_ott_missing_skills_for_role()
+    # already sorts worst-first, this just stops throwing the ratio away.
+    missing_skills = [
+        {"skill": gap["skill"], "fulfillment_ratio": gap.get("fulfillment_ratio")}
+        for gap in (data.get("missing_skills") or [])[:10]
+    ]
+    required_count = len(raw_skill_gaps) or None
 
     return {
         "role": top.get("role"),
@@ -724,6 +756,15 @@ def agent_pipeline_response_to_recommendation(data):
         "_is_ott": True,
         "_ott_matched_count": data.get("genuine_match_count"),
         "_ott_required_count": required_count,
+        # True when a role was ranked but has zero catalog-required skills to
+        # score against (e.g. "Computer Occupations, All Other") -- distinct
+        # from ranked_roles being empty entirely (unresolvable role, handled
+        # separately in show_recommendation()). skill_gaps is populated for
+        # every other role regardless of match quality, so an empty
+        # _raw_skill_gaps here specifically means "no catalog skill data,"
+        # not "user matched nothing." Lets the UI show an honest message
+        # instead of a contradictory 0.000%-plus-no-missing-skills combo.
+        "_no_catalog_skill_data": bool(ranked_roles) and not raw_skill_gaps,
         "final_report": data.get("final_report", ""),
         "report_source": data.get("report_source", ""),
     }
