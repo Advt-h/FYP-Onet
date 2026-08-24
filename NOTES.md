@@ -1,38 +1,113 @@
 # Project Notes
 
-## Run Backend
-`PYTHONHASHSEED=0` is REQUIRED (not optional) before starting this process -- see the
-comment at the top of `backend/app/main.py`, which will refuse to start without it.
-SkillNER (`backend/app/services/skillner_matcher.py`) has internal set()-based
-tie-breaking that is otherwise non-deterministic across process restarts (confirmed:
-the same resume's SKILLS section produced different SkillNER matches -- e.g.
-`"microsoft visual studio"` vs. `"visual studio online"` vs. `"visual studio
-extensibility"` -- across separate `python` invocations with the default random hash
-seed, and was perfectly stable across repeated runs once `PYTHONHASHSEED=0` was set).
-Its output feeds the merged skill profile that reaches OTT scoring, which must stay
-deterministic end to end -- this is not cosmetic.
+## Project Setup
+- **venv**: a `venv/` already exists at the project root (Python 3.11). Activate it
+  before anything else: `venv\Scripts\activate` (cmd/PowerShell) or
+  `source venv/Scripts/activate` (git-bash). All deps in the root `requirements.txt`
+  are already installed into it, including the two model wheels
+  (`en_core_web_sm`, `en_cv_info_extr`) pinned as direct URLs -- no separate
+  `python -m spacy download` step needed.
+- **Env file location**: `backend/.env`, not a root-level `.env` -- read by both
+  `app/core/config.py`'s `Settings` (pydantic-settings, `env_file=` points two
+  parents up from `config.py`, i.e. `backend/.env`) and `main.py`'s explicit
+  `load_dotenv(Path(__file__).resolve().parents[1] / ".env")`.
+- **Required keys** (`backend/.env`):
+  - `SECRET_KEY` -- required, `Settings` has no default and raises at import time
+    if missing (JWT signing, see `app/core/security.py`).
+  - `GROQ_API_KEY` -- required for report narration and the ReAct tool-calling
+    loop (`pipeline.py`'s two `os.getenv("GROQ_API_KEY")` call sites); Mistral via
+    local Ollama is the narration fallback if this is absent, but the ReAct path
+    has no fallback.
+  - `GITHUB_TOKEN` -- optional. Unauthenticated GitHub API calls are capped at
+    60/hour; a personal access token raises that to 5,000/hour. Works fine
+    unauthenticated for low-volume/test use. Read in `github_client.py`.
+  - Note: `backend/.env.example` is currently an empty file -- it does not
+    actually list these keys as a template.
 
-This CANNOT be set via `.env`/`load_dotenv()` like `GROQ_API_KEY`/`SECRET_KEY` are --
-Python fixes its hash seed at interpreter startup, before any application code
-(including `load_dotenv()`) runs, so a `.env` entry would silently do nothing. It must
-be set in the shell, before the `uvicorn`/`python` command itself:
+## Run Backend
+Two hard requirements, both easy to get wrong:
+
+1. **Must run with `backend/` as the working directory**, not the project root.
+   `backend/app/main.py` (and every module it imports) does top-level `from app.*`
+   imports (e.g. `from app.api.agent import ...`), which only resolve when `backend/`
+   itself is on `sys.path` -- i.e. when it's the process's cwd. Running
+   `uvicorn backend.app.main:app` from the project root fails with
+   `ModuleNotFoundError: No module named 'app'`, even though that's what an older
+   version of this file (and `docs/archive/COMPREHENSIVE_PROJECT_SUMMARY.md`)
+   documented -- confirmed broken by actually running it. `backend/Procfile`
+   (`uvicorn app.main:app`) already assumed `backend/` as the app root; this doc was
+   just out of sync with it.
+
+   Side effect of getting this wrong: `Settings.DATABASE_URL` defaults to
+   `sqlite:///./career_growth.db`, a path relative to cwd. Running from the wrong
+   directory silently creates/uses a second, separate `career_growth.db` at the
+   project root instead of the real one at `backend/career_growth.db`. A stale
+   root-level `career_growth.db` already exists in this repo from exactly that
+   mistake -- `backend/career_growth.db` is the one actually in use; the root one
+   is a leftover artifact, not a second real database.
+
+2. **`PYTHONHASHSEED=0` is REQUIRED (not optional)** before starting this process --
+   see the comment at the top of `backend/app/main.py`, which will refuse to start
+   without it. SkillNER (`backend/app/services/skillner_matcher.py`) has internal
+   set()-based tie-breaking that is otherwise non-deterministic across process
+   restarts (confirmed: the same resume's SKILLS section produced different
+   SkillNER matches -- e.g. `"microsoft visual studio"` vs. `"visual studio
+   online"` vs. `"visual studio extensibility"` -- across separate `python`
+   invocations with the default random hash seed, and was perfectly stable across
+   repeated runs once `PYTHONHASHSEED=0` was set). Its output feeds the merged
+   skill profile that reaches OTT scoring, which must stay deterministic end to
+   end -- this is not cosmetic.
+
+   This CANNOT be set via `.env`/`load_dotenv()` like `GROQ_API_KEY`/`SECRET_KEY`
+   are -- Python fixes its hash seed at interpreter startup, before any
+   application code (including `load_dotenv()`) runs, so a `.env` entry would
+   silently do nothing. It must be set in the shell, before the `uvicorn`/`python`
+   command itself, and the working directory must be `backend/`:
+
+```cmd
+:: cmd.exe, from project root, with venv activated
+cd backend
+set PYTHONHASHSEED=0
+python -m uvicorn app.main:app --reload
+```
 
 ```powershell
-# PowerShell
+# PowerShell, from project root, with venv activated
+cd backend
 $env:PYTHONHASHSEED = "0"
-uvicorn backend.app.main:app --reload
+python -m uvicorn app.main:app --reload
 ```
 
 ```bash
 # bash / git-bash, from project root, with venv activated
-export PYTHONHASHSEED=0
-uvicorn backend.app.main:app --reload
+cd backend
+PYTHONHASHSEED=0 python -m uvicorn app.main:app --reload
 ```
+
+Serves the API at `http://127.0.0.1:8000`; interactive docs at `/docs`.
 
 ## Run Frontend
 ```bash
-# in a separate terminal, from project root
+# in a separate terminal, from project root (no PYTHONHASHSEED / cwd requirement --
+# streamlit_app.py doesn't import the `app` package, and resolves paths via
+# Path(__file__), not cwd)
 streamlit run frontend/streamlit_app.py
+```
+Expects the backend already running at `http://127.0.0.1:8000` (hardcoded
+`BACKEND_URL` in `frontend/streamlit_app.py`) -- start the backend first.
+
+## Run Standalone Test/Investigation Scripts
+`backend/tests/*_standalone.py` are plain scripts, not a pytest suite -- no test
+framework, no raised assertions, `if __name__ == "__main__":` + print()-based
+reporting (see `compare_matching_methods_standalone.py`'s module docstring for the
+convention). Same cwd requirement as the backend server (top-level `from app.*`
+imports), and the same `PYTHONHASHSEED=0` requirement for any script touching
+SkillNER-derived skill extraction (e.g. `test_skillner_matcher_standalone.py`,
+`test_recommender_ott_standalone.py`) -- simplest to always set it:
+
+```bash
+cd backend
+PYTHONHASHSEED=0 python tests/test_recommender_ott_standalone.py
 ```
 
 ## Git Commands

@@ -23,9 +23,10 @@ if os.environ.get("PYTHONHASHSEED") != "0":
         "hash seed is pinned, and its output must be fully deterministic since it\n"
         "feeds skill-gap scoring. Setting this in .env has NO EFFECT -- it must be set\n"
         "in the shell, before this process starts.\n\n"
-        "Fix -- set it and restart in the SAME command:\n\n"
-        '  PowerShell:  $env:PYTHONHASHSEED = "0"; uvicorn backend.app.main:app --reload\n'
-        "  bash:        PYTHONHASHSEED=0 uvicorn backend.app.main:app --reload\n"
+        "Fix -- run from the backend/ directory, and set it in the SAME command:\n\n"
+        '  cmd.exe:     cd backend && set PYTHONHASHSEED=0 && python -m uvicorn app.main:app --reload\n'
+        '  PowerShell:  cd backend; $env:PYTHONHASHSEED = "0"; python -m uvicorn app.main:app --reload\n'
+        "  bash:        cd backend && PYTHONHASHSEED=0 python -m uvicorn app.main:app --reload\n"
     )
 
 # Must run before any `app.*` imports below -- those imports transitively
