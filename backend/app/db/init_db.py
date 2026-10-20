@@ -1,79 +1,38 @@
-from sqlalchemy import inspect, text
+"""Deprecated. Schema changes now go through Alembic.
 
-from app.db.database import Base, engine
-from app.models import models
+This module used to call Base.metadata.create_all() and then apply schema
+changes as a growing stack of hand-written "add this column if the inspector
+says it's missing" blocks. That is now app/db/migrations.py, backed by real
+revision files under backend/alembic/versions/.
+
+To change the schema:
+
+    # edit app/models/models.py, then, from backend/:
+    alembic revision --autogenerate -m "what changed"
+    # read the generated file -- autogenerate is a draft, not an authority
+    alembic upgrade head
+
+The names below are kept so nothing that imported them breaks; both delegate.
+Prefer importing run_migrations() from app.db.migrations directly.
+"""
+
+from app.db.migrations import run_migrations
 
 
-def create_tables():
-    Base.metadata.create_all(bind=engine)
-    add_missing_columns()
+def create_tables() -> None:
+    """Deprecated alias for run_migrations()."""
+    run_migrations()
 
 
-def add_missing_columns():
-    inspector = inspect(engine)
-    table_names = inspector.get_table_names()
+def add_missing_columns() -> None:
+    """No-op. Column additions are migrations now.
 
-    if "recommendation_history" in table_names:
-        columns = {
-            column["name"]
-            for column in inspector.get_columns("recommendation_history")
-        }
-        if "recommended_certifications" not in columns:
-            with engine.begin() as connection:
-                connection.execute(
-                    text("ALTER TABLE recommendation_history ADD COLUMN recommended_certifications JSON")
-                )
-
-    if "user_metadata" in table_names:
-        columns = {
-            column["name"]
-            for column in inspector.get_columns("user_metadata")
-        }
-        if "extractor_version" not in columns:
-            with engine.begin() as connection:
-                connection.execute(
-                    text("ALTER TABLE user_metadata ADD COLUMN extractor_version INTEGER")
-                )
-        if "extracted_certifications" not in columns:
-            with engine.begin() as connection:
-                connection.execute(
-                    text("ALTER TABLE user_metadata ADD COLUMN extracted_certifications JSON")
-                )
-        if "extracted_education" not in columns:
-            with engine.begin() as connection:
-                connection.execute(
-                    text("ALTER TABLE user_metadata ADD COLUMN extracted_education JSON")
-                )
-        if "github_username" not in columns:
-            with engine.begin() as connection:
-                connection.execute(
-                    text("ALTER TABLE user_metadata ADD COLUMN github_username VARCHAR")
-                )
-        if "extracted_github_skills" not in columns:
-            with engine.begin() as connection:
-                connection.execute(
-                    text("ALTER TABLE user_metadata ADD COLUMN extracted_github_skills JSON")
-                )
-        if "github_data_fetched_at" not in columns:
-            with engine.begin() as connection:
-                connection.execute(
-                    text("ALTER TABLE user_metadata ADD COLUMN github_data_fetched_at DATETIME")
-                )
-
-    # user_profiles wasn't previously covered here (no prior column additions
-    # needed it) -- github_username is the first, so this block is new.
-    if "user_profiles" in table_names:
-        columns = {
-            column["name"]
-            for column in inspector.get_columns("user_profiles")
-        }
-        if "github_username" not in columns:
-            with engine.begin() as connection:
-                connection.execute(
-                    text("ALTER TABLE user_profiles ADD COLUMN github_username VARCHAR")
-                )
+    Deliberately left as a no-op rather than deleted: if anything still calls
+    this, silently doing nothing is correct (Alembic has already handled the
+    schema), whereas an ImportError at startup is not.
+    """
 
 
 if __name__ == "__main__":
-    create_tables()
-    print("Database tables created successfully.")
+    run_migrations()
+    print("Database is up to date.")

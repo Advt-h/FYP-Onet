@@ -6,10 +6,17 @@ import numpy as np
 import requests
 from sqlalchemy.orm import Session
 
-from app.embeddings.skill_cache import get_skill_embedding
 from app.models.models import User, UserSkill
-from app.ott.role_fit import _cosine_distance_matrix, score_skills_against_role
-from app.ott.sinkhorn import build_importance_weighted_cost, compute_skill_gaps, sinkhorn_unbalanced
+from app.ott.role_fit import score_skills_against_role
+from app.ott.transport import (
+    DEFAULT_CLOSE_COST_THRESHOLD,
+    DEFAULT_DOMINANT_SHARE_THRESHOLD,
+    DEFAULT_FULFILLMENT_THRESHOLD,
+    TransportSolution,
+    build_transport_solution,
+    genuine_matches_from_solution,
+    missing_skills_from_solution,
+)
 from app.taxonomy.curated_roles import (
     get_curated_role_skills,
     get_curated_role_titles,
@@ -300,6 +307,15 @@ def evaluate_roles_ott(
     # already documented (0.0145) still matches exactly post-downgrade, so
     # the difference from the old 0.0186 figure is catalog growth, not numpy
     # or any other behavioral drift.
+    #
+    # Addendum: the iteration figures quoted above ("converged at iteration
+    # 501", "verified up to 2000 iters") were measured under the old ABSOLUTE
+    # stopping test and no longer describe live runs -- sinkhorn_unbalanced()
+    # now uses a relative one, which reaches the same answer in roughly 1.5x
+    # fewer iterations (42-role catalog mean: 622 -> 410). The reg=0.02 choice
+    # itself is unaffected: switching the stopping rule moved no role's
+    # readiness score by more than 3.7e-9 and left the ranking order
+    # identical. See sinkhorn_unbalanced()'s docstring for the measurements.
     reg: float = 0.02,
     tau: float = 1.0,
     num_iters: int = 1000,
@@ -341,74 +357,72 @@ def evaluate_roles_ott(
     return results
 
 
-def get_ott_missing_skills_for_role(
+def build_role_transport_solution(
     role: str,
     user_skill_names: list[str],
     reg: float = 0.02,
     tau: float = 1.0,
     num_iters: int = 1000,
-    # A skill genuinely present in the user's list (e.g. "mysql") still
-    # rarely lands at fulfillment_ratio == 1.0 exactly -- entropic Sinkhorn
-    # diffuses some of its mass across other required skills in a dense
-    # cluster of synonyms (e.g. other SQL/database skills), so an
-    # essentially-satisfied skill can sit at ~0.99 rather than 1.0. Filtering
-    # on gap > 0 (fulfillment_ratio < 1.0 exactly) therefore flagged
-    # genuinely-held skills as "missing". 0.90 was chosen empirically:
-    # confirmed low enough to clear a user's real exact-match skills (lowest
-    # observed case sat at 0.9962) while still catching skills the user
-    # clearly doesn't have.
-    fulfillment_threshold: float = 0.90,
-) -> list[dict]:
-    """Missing skills for a single role, worst-covered first.
+) -> TransportSolution | None:
+    """Resolve a catalog role to its required skills + importance weights and
+    solve the transport problem once.
 
-    evaluate_roles_ott()'s public skill_gaps output doesn't carry the
-    embedding-distance cost that drove each gap, so this recomputes the same
-    transport plan for just this one role (same building blocks, same
-    default reg/tau/num_iters) to attach each missing skill's cheapest
-    available match cost as auxiliary data, then sorts by fulfillment_ratio
-    ascending -- genuinely underserved skills first, not merely low-cost
-    ones.
+    The catalog-aware counterpart to transport.build_transport_solution(),
+    which knows nothing about O*NET or the curated CSV. Resolution is the same
+    is_curated_role()/resolve_soc_code() branch the scoring paths already use,
+    so a curated role works here too -- this was gated on
+    `resolve_soc_code(role) is None` at one point, which is always true for
+    curated roles by design and silently returned nothing for all 12 of them.
 
-    Resolves required_skills/importance_weights via get_role_skills_and_weights()
-    (same as _evaluate_role_ott()/_score_catalog_role()) so this works for
-    curated roles too -- previously gated on resolve_soc_code() is None, which
-    is always true for curated roles (they have no soc_code by design) and
-    silently returned [] for all 12 of them regardless of actual skill gaps.
+    Returns None when the role doesn't resolve, or when either skill list is
+    empty. Callers treat that as "no data", not an error -- the same thing the
+    `return []` branches this replaced did.
     """
     if is_curated_role(role):
         soc_code = None
     else:
         soc_code = resolve_soc_code(role)
         if soc_code is None:
-            return []
+            return None
 
     required_skills, importance_weights = get_role_skills_and_weights(role, soc_code)
-    if not required_skills or not user_skill_names:
-        return []
-
-    user_embeddings = np.array([get_skill_embedding(s) for s in user_skill_names])
-    required_embeddings = np.array([get_skill_embedding(s) for s in required_skills])
-    distances = _cosine_distance_matrix(user_embeddings, required_embeddings)
-    cost_matrix = build_importance_weighted_cost(distances, importance_weights)
-
-    n_user = len(user_skill_names)
-    n_required = len(required_skills)
-    source_weights = np.full(n_user, 1 / n_user)
-    target_weights = np.full(n_required, 1 / n_required)
-
-    transport_plan = sinkhorn_unbalanced(
-        cost_matrix, source_weights, target_weights, reg=reg, tau=tau, num_iters=num_iters
+    return build_transport_solution(
+        role,
+        required_skills,
+        user_skill_names,
+        importance_weights,
+        reg,
+        tau,
+        num_iters,
     )
-    skill_gaps = compute_skill_gaps(transport_plan, target_weights, required_skills)
 
-    skill_to_index = {skill: j for j, skill in enumerate(required_skills)}
-    missing = [gap for gap in skill_gaps if gap["fulfillment_ratio"] < fulfillment_threshold]
-    for gap in missing:
-        j = skill_to_index[gap["skill"]]
-        gap["cost"] = float(cost_matrix[:, j].min())
 
-    missing.sort(key=lambda gap: gap["fulfillment_ratio"])
-    return missing
+def get_ott_missing_skills_for_role(
+    role: str,
+    user_skill_names: list[str],
+    reg: float = 0.02,
+    tau: float = 1.0,
+    num_iters: int = 1000,
+    fulfillment_threshold: float = DEFAULT_FULFILLMENT_THRESHOLD,
+    solution: TransportSolution | None = None,
+) -> list[dict]:
+    """Missing skills for a single role, worst-covered first, each annotated
+    with the cheapest available match cost from the user's skill list.
+
+    Pass `solution` when the caller has already solved this exact role for
+    this exact skill list -- scoring it produces the same transport plan, and
+    rebuilding it here was one of three redundant solves the pipeline paid for
+    on every run. It is verified against the role and skill list before reuse,
+    so a mismatched solution is rebuilt rather than silently misapplied.
+
+    The cost annotation is why a plan alone isn't enough: evaluate_roles_ott()'s
+    public skill_gaps output doesn't carry the embedding distance that drove
+    each gap, so the cost matrix has to come along with the plan.
+    """
+    if solution is None or not solution.matches(role, user_skill_names):
+        solution = build_role_transport_solution(role, user_skill_names, reg, tau, num_iters)
+
+    return missing_skills_from_solution(solution, fulfillment_threshold)
 
 
 def count_genuine_skill_matches(
@@ -417,70 +431,23 @@ def count_genuine_skill_matches(
     reg: float = 0.02,
     tau: float = 1.0,
     num_iters: int = 1000,
-    dominant_share_threshold: float = 0.50,
-    close_cost_threshold: float = 0.05,
+    dominant_share_threshold: float = DEFAULT_DOMINANT_SHARE_THRESHOLD,
+    close_cost_threshold: float = DEFAULT_CLOSE_COST_THRESHOLD,
+    solution: TransportSolution | None = None,
 ) -> list[dict]:
     """Required skills genuinely matched by one close, dominant contributor.
 
-    fulfillment_ratio >= threshold (the Missing Skills cutoff) is not the
-    same thing as "the user actually has this skill" -- entropic Sinkhorn
-    diffusion means 15-20 unrelated user skills can each leak a small amount
-    of mass into a required skill, summing past the fulfillment bar with no
-    single close match behind it (confirmed: 52 of 60 skills crossing the
-    0.90 mark for one test case had no contributor above cost 0.05). A
-    required skill only counts here if its single largest contributor
-    supplies more than `dominant_share_threshold` of its received transport
-    mass AND that contributor's embedding cost is below
-    `close_cost_threshold` -- i.e. a real close match, not accumulated
-    noise. This is intentionally stricter than, and independent of, the
-    Missing Skills list's fulfillment_ratio threshold.
+    Deliberately stricter than, and independent of, the missing-skills
+    fulfillment threshold -- see the constants in app/ott/transport.py for why
+    a skill can clear the 0.90 fulfillment bar on diffusion alone with no real
+    match behind it.
 
-    Resolves required_skills/importance_weights via get_role_skills_and_weights()
-    for the same reason get_ott_missing_skills_for_role() above does -- see its
-    docstring for the curated-role bug this fixes.
+    Takes the same optional `solution` as get_ott_missing_skills_for_role()
+    and for the same reason: this and the missing-skills list are computed
+    back to back for the top-ranked role, from what is provably the same
+    transport plan.
     """
-    if is_curated_role(role):
-        soc_code = None
-    else:
-        soc_code = resolve_soc_code(role)
-        if soc_code is None:
-            return []
+    if solution is None or not solution.matches(role, user_skill_names):
+        solution = build_role_transport_solution(role, user_skill_names, reg, tau, num_iters)
 
-    required_skills, importance_weights = get_role_skills_and_weights(role, soc_code)
-    if not required_skills or not user_skill_names:
-        return []
-
-    user_embeddings = np.array([get_skill_embedding(s) for s in user_skill_names])
-    required_embeddings = np.array([get_skill_embedding(s) for s in required_skills])
-    distances = _cosine_distance_matrix(user_embeddings, required_embeddings)
-    cost_matrix = build_importance_weighted_cost(distances, importance_weights)
-
-    n_user = len(user_skill_names)
-    n_required = len(required_skills)
-    source_weights = np.full(n_user, 1 / n_user)
-    target_weights = np.full(n_required, 1 / n_required)
-
-    transport_plan = sinkhorn_unbalanced(
-        cost_matrix, source_weights, target_weights, reg=reg, tau=tau, num_iters=num_iters
-    )
-
-    genuine_matches = []
-    for j, skill in enumerate(required_skills):
-        column = transport_plan[:, j]
-        total_mass = float(column.sum())
-        if total_mass <= 0:
-            continue
-
-        top_idx = int(np.argmax(column))
-        top_share = float(column[top_idx]) / total_mass
-        top_cost = float(cost_matrix[top_idx, j])
-
-        if top_share > dominant_share_threshold and top_cost < close_cost_threshold:
-            genuine_matches.append({
-                "skill": skill,
-                "top_contributor": user_skill_names[top_idx],
-                "top_share": top_share,
-                "top_cost": top_cost,
-            })
-
-    return genuine_matches
+    return genuine_matches_from_solution(solution, dominant_share_threshold, close_cost_threshold)

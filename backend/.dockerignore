@@ -1,0 +1,14 @@
+# Never ship secrets or local data into the image.
+.env
+*.db
+*.db.bak
+before_fix.json
+
+# Real resumes used as test fixtures -- personal data.
+tests/
+
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

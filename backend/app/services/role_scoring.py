@@ -12,7 +12,37 @@ from typing import Any
 
 import numpy as np
 
-from app.ott.role_fit import score_skills_against_role
+from app.ott.role_fit import score_skills_against_role, score_skills_against_role_with_solution
+from app.ott.transport import TransportSolution
+
+
+def score_role_for_user_with_solution(
+    role_label: str,
+    required_skills: list[str],
+    user_skill_names: list[str],
+    importance_weights: np.ndarray | None = None,
+    reg: float = 0.02,
+    tau: float = 1.0,
+    num_iters: int = 1000,
+    timing_accumulator: dict[str, float] | None = None,
+) -> tuple[dict[str, Any], TransportSolution | None]:
+    """score_role_for_user(), but also returning the transport solution behind
+    the score, so the caller can derive missing skills and genuine matches from
+    the plan that was just built instead of solving the same problem again.
+
+    Kept on this product-side layer rather than having pipeline.py reach into
+    app/ott/ directly, so the paper/product split stays intact.
+    """
+    return score_skills_against_role_with_solution(
+        role_label,
+        required_skills,
+        importance_weights,
+        user_skill_names,
+        reg,
+        tau,
+        num_iters,
+        timing_accumulator,
+    )
 
 
 def score_role_for_user(

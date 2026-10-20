@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
+from app.services.skillner_determinism import make_deterministic
 from app.taxonomy.onet_loader import (
     get_all_skill_vocabulary,
     get_priority_skill_vocabulary,
@@ -57,7 +58,12 @@ def _get_skill_extractor():
         from skillNer.skill_extractor_class import SkillExtractor
 
         nlp = spacy.load("en_core_web_sm")
-        return SkillExtractor(nlp, SKILL_DB, PhraseMatcher), SKILL_DB
+        skill_extractor = SkillExtractor(nlp, SKILL_DB, PhraseMatcher)
+
+    # Without this, SkillNER breaks score ties in set()-iteration order, which
+    # depends on the per-process hash seed -- see skillner_determinism.py.
+    make_deterministic(skill_extractor)
+    return skill_extractor, SKILL_DB
 
 
 def _in_vocabulary(skill_name: str) -> bool:
@@ -70,9 +76,9 @@ def extract_skillner_skills(text: str) -> list[dict]:
     EMSI-linked skill DB) over `text` as a second, independent skill
     matcher alongside skill_extractor.py's ALIAS_MAP-based extract_skills()
     -- not a replacement for it. Deterministic dictionary matching, same as
-    the rest of the skill-extraction pipeline (unlike
-    certification_extractor.py's NER model, this doesn't touch the
-    determinism-upstream-of-OTT constraint).
+    the rest of the skill-extraction pipeline -- deterministic across
+    processes too, but only because _get_skill_extractor() patches SkillNER's
+    hash-seed-dependent tie-break (skillner_determinism.py).
 
     Certification-type matches are filtered out -- certification extraction
     is exclusively certification_extractor.py's job; SkillNER only ever

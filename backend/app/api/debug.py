@@ -31,4 +31,8 @@ def get_cache_state(
         ott_num_iters=status.ott_num_iters,
         would_reextract_skills=status.would_reextract_skills,
         would_recompute_ott=status.would_recompute_ott,
+        github_fetched_username=status.github_fetched_username,
+        github_fetch_status=status.github_fetch_status,
+        github_data_fetched_at=status.github_data_fetched_at,
+        github_skills_count=status.github_skills_count,
     )

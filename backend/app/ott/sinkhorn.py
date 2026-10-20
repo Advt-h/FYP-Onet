@@ -10,9 +10,38 @@ def sinkhorn_unbalanced(
     reg: float = 0.1,
     tau: float = 1.0,
     num_iters: int = 100,
-    stop_threshold: float = 1e-6,
+    stop_threshold: float = 1e-8,
     return_diagnostics: bool = False,
 ):
+    """stop_threshold is a RELATIVE tolerance on the scaling vector u, not an
+    absolute one.
+
+    The distinction matters because u is unnormalised: its magnitude depends
+    on the cost matrix and on reg, and at the production reg=0.02 it routinely
+    reaches ~1e5. The previous test -- max|u - u_prev| < 1e-6, an absolute
+    difference against a fixed constant -- therefore meant a ~1e-11 relative
+    tolerance on those problems, and a far looser one on problems where u
+    stayed small. Same nominal setting, two orders of magnitude apart in what
+    it actually demanded.
+
+    Measured across all 41 catalog roles with required skills (reg=0.02,
+    tau=1.0, cap 1000), against a 20k-iteration reference solve:
+
+        criterion                 mean iters   max |readiness error|
+        absolute      1e-6 (old)        637                  3.3e-12
+        relative      1e-6              304                  3.7e-07
+        relative      1e-8 (current)    420                  3.7e-09
+
+    The old rule was converging roughly three orders tighter than anything
+    downstream can use, and paying ~1.5x the iterations for it. 1e-8 was
+    chosen over 1e-6 deliberately: readiness is reported to three decimals as
+    a percentage (1e-5 in score units), and 1e-9 keeps four orders of margin
+    under that, where 1e-6 would leave only about one and a half. All 41 roles
+    still converge inside num_iters at this setting.
+
+    diagnostics carries the achieved residual so a convergence claim can be
+    checked rather than assumed.
+    """
     a = source_weights
     b = target_weights
 
@@ -27,6 +56,7 @@ def sinkhorn_unbalanced(
 
     converged = False
     iterations_run = 0
+    residual = float("inf")
 
     for i in range(num_iters):
         u_prev = u
@@ -39,14 +69,24 @@ def sinkhorn_unbalanced(
 
         iterations_run = i + 1
 
-        if np.max(np.abs(u - u_prev)) < stop_threshold:
+        # Elementwise relative change, so the test means the same thing
+        # whatever scale u happens to sit at. Taken per entry rather than
+        # against max|u| so that a small entry still has to settle -- on this
+        # catalog the two agree exactly, and the per-entry form is the
+        # stricter guarantee of the two.
+        residual = float(np.max(np.abs(u - u_prev) / np.maximum(np.abs(u), CLIP_MIN)))
+        if residual < stop_threshold:
             converged = True
             break
 
     T = u[:, None] * K * v[None, :]
 
     if return_diagnostics:
-        return T, {"iterations_run": iterations_run, "converged": converged}
+        return T, {
+            "iterations_run": iterations_run,
+            "converged": converged,
+            "final_residual": residual,
+        }
     return T
 
 

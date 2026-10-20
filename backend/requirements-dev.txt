@@ -1,0 +1,9 @@
+# Test-only dependencies, deliberately kept out of requirements.txt -- that
+# file is currently a raw `pip freeze` of the runtime environment and mixes
+# backend, Streamlit and research packages already.
+#
+#   pip install -r requirements-dev.txt
+#
+# Verified against pytest 9.1.1. httpx (needed by fastapi's TestClient) is
+# already pinned in requirements.txt.
+pytest>=8.0

@@ -17,11 +17,13 @@ from functools import wraps
 import requests
 from sqlalchemy.orm import Session
 
+from app.ott.transport import genuine_fit_score_from_solution
 from app.pipeline.state import PipelineState, create_initial_state
 from app.models.models import User, UserProfile, UserSkill
-from app.services.github_client import fetch_github_skill_text
+from app.services.github_client import GitHubFetchError, fetch_github_skill_text
 from app.services.job_scraper import scrape_jobs
 from app.services.recommender import (
+    build_role_transport_solution,
     count_genuine_skill_matches,
     evaluate_roles_ott,
     generate_career_readiness_report,
@@ -31,7 +33,7 @@ from app.services.recommender import (
 )
 from app.services.resume_parser import extract_text_from_pdf
 from app.services.resume_profile import ParsedResumeProfile, SkillMatch, build_resume_profile
-from app.services.role_scoring import score_role_for_user
+from app.services.role_scoring import score_role_for_user_with_solution
 from app.services.section_detector import detect_sections
 from app.services.skill_extractor import extract_skills_with_skillner
 from app.services.skill_resources import get_resources_for_missing_skills
@@ -77,6 +79,10 @@ Rules:
   best fit score is low — frame gaps as a roadmap, not a verdict.
 - Do not repeat raw JSON keys or field names in the output; translate them
   into natural language.
+- In "Skill gap analysis", refer to missing skills by name only (a short
+  bulleted or inline list). Never attach a number, ratio, percentage, score,
+  or "coverage"/"fulfillment" value to an individual skill -- that per-skill
+  data is not provided and must not be invented or implied.
 - Never use the words "readiness," "ready," or "prepared" to describe the
   percentage score. Refer to it consistently as "best fit score" instead --
   e.g. "Your best fit score for [Role] is X%."
@@ -291,20 +297,33 @@ def enrich_with_github_skills_tool(
     included) sees one unified profile without needing to know GitHub was
     ever involved -- not a second, parallel skill store.
 
-    Reads the DESIRED username from UserProfile.github_username, not
-    UserMetadata.github_username (Step 9 fix) -- the latter now means "last
-    username GitHub data was actually fetched under" (set only by
-    save_github_skills() below), so needs_github_refetch()'s username-change
-    comparison has two genuinely independent values to compare instead of
-    comparing metadata.github_username against itself."""
+    Reads the DESIRED username from UserProfile.github_username. The
+    cached counterpart, UserMetadata.github_fetched_username, is the username
+    the stored data was actually fetched under and is written only by
+    save_github_skills() -- so needs_github_refetch() has two genuinely
+    independent values to compare. The two used to share a name, which is why
+    this needed explaining at all."""
     profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
     username = profile.github_username if profile else None
     if not username:
         return state
 
     if needs_github_refetch(db, user.id, username, force=force_github_refresh):
-        github_skills = _extract_github_skills(username)
-        save_github_skills(db, user.id, username, github_skills)
+        try:
+            github_skills = _extract_github_skills(username)
+        except GitHubFetchError as exc:
+            # A real GitHub failure (rate limit, bad username, auth, network).
+            # github_client used to swallow these and return [], which was
+            # indistinguishable from "this user has no extractable GitHub
+            # skills" -- record the concrete reason here, and persist
+            # fetch_status="failed" so needs_github_refetch() retries on the
+            # next run instead of serving this empty result for the 24h TTL.
+            state["stage_errors"]["enrich_with_github_skills"] = (
+                f"GitHub fetch failed for {username!r}: {exc}"
+            )
+            save_github_skills(db, user.id, username, [], fetch_status="failed")
+            return state
+        save_github_skills(db, user.id, username, github_skills, fetch_status="success")
     else:
         metadata = get_or_create_metadata(db, user.id)
         github_skills = metadata.extracted_github_skills or []
@@ -360,7 +379,7 @@ def enrich_with_manual_skills_tool(state: PipelineState, db: Session, user: User
     return state
 
 
-def _score_catalog_role(target_role: str, skill_names: list[str]) -> list[dict]:
+def _score_catalog_role(target_role: str, skill_names: list[str]) -> tuple[list[dict], object | None]:
     """Single-role product path: resolves target_role's required skills/
     weights from the catalog (get_role_skills_and_weights() -- the only
     implemented skill-list source today, see NOTES.md's Step 5 entry on the
@@ -370,33 +389,51 @@ def _score_catalog_role(target_role: str, skill_names: list[str]) -> list[dict]:
     entry). Mirrors evaluate_roles_ott(target_role=...)'s own resolution
     exactly (same is_curated_role()/resolve_soc_code() branch, same
     get_role_skills_and_weights() call), so results are bit-identical --
-    verified by test_recommender_ott_standalone.py's consistency check.
-    Returns [] for an unresolvable target_role, same as evaluate_roles_ott()."""
+    verified by tests/test_ott_regression.py's product-vs-paper check.
+
+    Returns ([], None) for an unresolvable target_role, same as
+    evaluate_roles_ott(). Otherwise returns the single-entry ranking plus the
+    TransportSolution behind it, so _populate_gap_analysis() can derive
+    missing skills and genuine matches from this plan instead of solving the
+    same problem twice more."""
     if is_curated_role(target_role):
         soc_code = None
     else:
         soc_code = resolve_soc_code(target_role)
         if soc_code is None:
-            return []
+            return [], None
 
     required_skills, importance_weights = get_role_skills_and_weights(target_role, soc_code)
-    result = score_role_for_user(
+    result, solution = score_role_for_user_with_solution(
         target_role, required_skills, skill_names, importance_weights,
         reg=OTT_REG, tau=OTT_TAU, num_iters=OTT_NUM_ITERS,
     )
-    return [result]
+    return [result], solution
 
 
-def _populate_gap_analysis(state: PipelineState, skill_names: list[str], ranked_roles: list[dict]) -> PipelineState:
+def _populate_gap_analysis(
+    state: PipelineState,
+    skill_names: list[str],
+    ranked_roles: list[dict],
+    solution: object | None = None,
+) -> PipelineState:
     """Shared by both the uncached and cached rank/gap stages so the two
     paths can never drift apart on how missing_skills/genuine_match_count
-    get computed."""
+    get computed.
+
+    `solution` is the TransportSolution the caller already built for the top
+    role, when it has one (the single-target-role path does). Missing skills
+    and genuine matches are both read off that same plan. Without it -- the
+    full-catalog path, or a ranking served from the ott_results cache -- one
+    plan is built here and shared between the two, rather than each rebuilding
+    its own."""
     state["ranked_roles"] = ranked_roles
 
     if not ranked_roles:
         state["_raw_skill_gaps"] = []
         state["missing_skills"] = []
         state["genuine_match_count"] = 0
+        state["genuine_fit_score"] = 0.0
         return state
 
     top_role = ranked_roles[0]["role"]
@@ -405,11 +442,31 @@ def _populate_gap_analysis(state: PipelineState, skill_names: list[str], ranked_
     # dashboard used to expose before it was fixed to use the two functions
     # below instead.
     state["_raw_skill_gaps"] = ranked_roles[0]["skill_gaps"]
+
+    # One transport plan, read twice. These two functions and the role scoring
+    # above all solve the identical problem for the top role at identical
+    # reg/tau/num_iters, so before this the plan was built three times per run
+    # to produce one answer. Reusing it changes no output -- that is what
+    # tests/test_ott_regression.py's golden baselines exist to prove.
+    if solution is None or not solution.matches(top_role, skill_names):
+        solution = build_role_transport_solution(
+            top_role, skill_names, reg=OTT_REG, tau=OTT_TAU, num_iters=OTT_NUM_ITERS
+        )
+
     # get_ott_missing_skills_for_role/count_genuine_skill_matches: cost-ordered,
     # fulfillment_threshold=0.90-filtered missing skills, and a genuine
     # dominant-close-match count -- not the raw, undifferentiated gap list.
-    state["missing_skills"] = get_ott_missing_skills_for_role(top_role, skill_names)
-    state["genuine_match_count"] = len(count_genuine_skill_matches(top_role, skill_names))
+    state["missing_skills"] = get_ott_missing_skills_for_role(top_role, skill_names, solution=solution)
+    genuine_matches = count_genuine_skill_matches(top_role, skill_names, solution=solution)
+    state["genuine_match_count"] = len(genuine_matches)
+    # The headline score: the raw readiness_score (still in ranked_roles[0])
+    # with every non-genuine skill's credit removed -- see
+    # genuine_fit_score_from_solution(). Read off the same plan as the two
+    # lines above, so the count and the score can never disagree about which
+    # skills are genuine.
+    state["genuine_fit_score"] = genuine_fit_score_from_solution(
+        solution, {match["skill"] for match in genuine_matches}
+    )
     return state
 
 
@@ -422,11 +479,12 @@ def analyze_gaps_and_rank_roles_tool(state: PipelineState) -> PipelineState:
     # name goes through the product path (_score_catalog_role()) instead --
     # see NOTES.md's Step 6 entry for why evaluate_roles_ott() itself no
     # longer handles the single-role case.
+    solution = None
     if target_role:
-        ranked_roles = _score_catalog_role(target_role, skill_names)
+        ranked_roles, solution = _score_catalog_role(target_role, skill_names)
     else:
         ranked_roles = evaluate_roles_ott(skill_names)
-    return _populate_gap_analysis(state, skill_names, ranked_roles)
+    return _populate_gap_analysis(state, skill_names, ranked_roles, solution)
 
 
 def _get_cached_or_fresh_ott_ranking(db: Session, user: User, skill_names: list[str]) -> list[dict]:
@@ -451,15 +509,18 @@ def _analyze_gaps_and_rank_roles_cached_tool(state: PipelineState, db: Session, 
     skill_names = state["user_profile"].get("skill_names", [])
     target_role = state.get("target_role")
 
+    solution = None
     if target_role:
         # Score only the requested role via the product path --
         # _score_catalog_role() already returns [] for an unresolvable
-        # target_role, so no separate validity check is needed here.
-        ranked_roles = _score_catalog_role(target_role, skill_names)
+        # target_role, so no separate validity check is needed here. It also
+        # hands back the transport plan it just solved, which is the one
+        # _populate_gap_analysis() would otherwise rebuild.
+        ranked_roles, solution = _score_catalog_role(target_role, skill_names)
     else:
         ranked_roles = _get_cached_or_fresh_ott_ranking(db, user, skill_names)
 
-    return _populate_gap_analysis(state, skill_names, ranked_roles)
+    return _populate_gap_analysis(state, skill_names, ranked_roles, solution)
 
 
 @stage("fetch_jobs_and_courses")
@@ -492,18 +553,26 @@ def _build_synthesis_payload(state: PipelineState) -> dict:
     # Formatted as a fixed-3-decimal string (not a bare float) so json.dumps()
     # can't drop trailing zeros (e.g. 96.0 -> "96.0") -- this must match the
     # UI's format_match_score() rendering (streamlit_app.py) exactly.
+    # The genuine-match score, not ranked_roles[0]["readiness_score"]: it is
+    # the number the UI shows as "best fit", and the report must quote the
+    # same number the user is looking at.
     best_fit_percent = (
-        f"{ranked_roles[0]['readiness_score'] * 100:.3f}" if ranked_roles else None
+        f"{state.get('genuine_fit_score', 0.0) * 100:.3f}" if ranked_roles else None
     )
 
     return {
         "top_recommended_role": top_role,
         "best_fit_percent": best_fit_percent,
         "genuine_match_count": state.get("genuine_match_count", 0),
-        "missing_skills": [
-            {"skill": m["skill"], "fulfillment_ratio": round(m["fulfillment_ratio"], 3)}
-            for m in (state.get("missing_skills") or [])
-        ],
+        # Plain skill names only, still worst-covered first
+        # (state["missing_skills"] is pre-sorted by get_ott_missing_skills_for_role).
+        # fulfillment_ratio is deliberately NOT handed to the LLM: it's an
+        # internal embedding-transport coverage signal, and including it led to
+        # reports verbalizing it as "kubernetes - fulfillment ratio 0.759" -- a
+        # raw internal number the user shouldn't see. state["missing_skills"]
+        # itself keeps the ratio untouched for the API response, debug views,
+        # and the deterministic "Missing Skills" pills in the frontend.
+        "missing_skills": [m["skill"] for m in (state.get("missing_skills") or [])],
         "job_listings": state.get("recommended_jobs") or [],
         "recommended_courses": state.get("recommended_courses") or [],
         "recommended_certifications": state.get("recommended_certifications") or [],
@@ -556,7 +625,8 @@ def synthesize_report(state: PipelineState) -> PipelineState:
     # this run.
     ranked_roles = state.get("ranked_roles") or []
     top_role = ranked_roles[0]["role"] if ranked_roles else "your target role"
-    readiness_score = ranked_roles[0]["readiness_score"] if ranked_roles else 0.0
+    # Same headline number the UI and the Groq payload use.
+    readiness_score = state.get("genuine_fit_score", 0.0) if ranked_roles else 0.0
     missing_skill_names = [m["skill"] for m in (state.get("missing_skills") or [])]
     user_skill_names = state.get("user_profile", {}).get("skill_names", [])
     recommended_resources = (
@@ -591,6 +661,7 @@ def run_pipeline_cached(
     user: User,
     resume_pdf_bytes: bytes | None,
     target_role: str | None = None,
+    force_github_refresh: bool = False,
 ) -> PipelineState:
     """Same five stages as run_pipeline(), but resume parsing/extraction and
     OTT ranking are each skipped and served from UserMetadata when nothing
@@ -640,7 +711,11 @@ def run_pipeline_cached(
     # has set a username, a no-op otherwise. Deliberately outside the
     # if/else above rather than duplicated into each branch, since it applies
     # uniformly regardless of which resume-caching path was taken.
-    state = enrich_with_github_skills_tool(state, db, user)
+    # force_github_refresh (from the "Resync GitHub" UI action) bypasses the
+    # 24h TTL in needs_github_refetch().
+    state = enrich_with_github_skills_tool(
+        state, db, user, force_github_refresh=force_github_refresh
+    )
     # Same reasoning, for manually-added skills (Step 9) -- a no-op if the
     # user hasn't added any.
     state = enrich_with_manual_skills_tool(state, db, user)
@@ -898,7 +973,8 @@ def _react_compute_readiness(state: PipelineState, db: Session, user: User) -> t
     top = ranked_roles[0]
     return state, (
         f"Ranked {len(ranked_roles)} roles. Top: '{top['role']}' "
-        f"(readiness_score={top['readiness_score']:.4f}). "
+        f"(raw readiness_score={top['readiness_score']:.4f}, "
+        f"genuine-match best fit={state['genuine_fit_score']:.4f}). "
         f"{state['genuine_match_count']} genuinely matched skills, "
         f"{len(state['missing_skills'])} missing skills identified."
     )

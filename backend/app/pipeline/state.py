@@ -49,6 +49,12 @@ class PipelineState(TypedDict):
     # cost<0.05) for the top-ranked role -- same function the dashboard uses
     # for its "Best Fit Rank" match-count stat.
     genuine_match_count: int
+    # The headline best-fit score: ranked_roles[0]["readiness_score"] with
+    # credit kept only for genuinely matched required skills (same test as
+    # genuine_match_count). See genuine_fit_score_from_solution() in
+    # app/ott/transport.py. The raw score stays in ranked_roles for the paper
+    # path and for comparison.
+    genuine_fit_score: float
     # Raw, unfiltered compute_skill_gaps() output for the top-ranked role --
     # every required skill's fulfillment_ratio/gap, no thresholding or
     # genuine-match classification applied. Kept for debugging only.
@@ -89,6 +95,7 @@ def create_initial_state(resume_pdf_bytes: bytes, target_role: str | None = None
         ranked_roles=[],
         missing_skills=[],
         genuine_match_count=0,
+        genuine_fit_score=0.0,
         _raw_skill_gaps=[],
         recommended_jobs=[],
         recommended_courses=[],

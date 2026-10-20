@@ -20,7 +20,7 @@ from app.schemas.schemas import (
     SkillCreate,
     SkillResponse,
 )
-from app.services.user_metadata_service import get_or_create_metadata, save_profile_fields
+from app.services.user_metadata_service import get_or_create_metadata
 
 
 router = APIRouter(prefix="/profile", tags=["profile"])
@@ -71,21 +71,12 @@ def create_or_update_profile(
         content=f"Profile updated for {profile_in.name}",
         metadata_json=profile_in.model_dump(),
     )
+    # One write, one commit. This used to also call save_profile_fields()
+    # to mirror the same six fields onto UserMetadata, after committing here
+    # -- so a failure in between left the two copies disagreeing, with nothing
+    # to say which was right. UserProfile is now the only home for them.
     db.commit()
     db.refresh(profile)
-
-    # github_username is saved on the UserProfile row above (profile_in.model_dump()),
-    # not passed to save_profile_fields() -- see its docstring for why (Step 9 fix).
-    save_profile_fields(
-        db=db,
-        user_id=current_user.id,
-        name=profile_in.name,
-        education=profile_in.education,
-        experience_years=profile_in.experience_years,
-        career_goal=profile_in.career_goal,
-        preferred_roles=", ".join(profile_in.preferred_roles),
-        preferred_location=profile_in.preferred_location,
-    )
 
     return profile
 
@@ -252,6 +243,12 @@ def reset_profile_data(
     db.query(UserProfileMemory).filter(
         UserProfileMemory.user_id == current_user.id
     ).delete(synchronize_session=False)
+    # Projects were the one user-owned table this endpoint never cleared --
+    # they are added through POST /profile/projects like every other row
+    # above, so a "reset" that left them behind wasn't a reset.
+    db.query(UserProject).filter(UserProject.user_id == current_user.id).delete(
+        synchronize_session=False
+    )
 
     metadata = db.query(UserMetadata).filter(UserMetadata.user_id == current_user.id).first()
     if metadata is not None:
@@ -270,6 +267,19 @@ def reset_profile_data(
         # still show stale extracted data from before the reset.
         metadata.extracted_certifications = None
         metadata.extracted_education = None
+        # GitHub-derived data is cache in exactly the same sense as
+        # extracted_skills above: _merge_skill_sources() (pipeline.py) folds
+        # extracted_github_skills into the single unified profile that OTT
+        # scoring consumes, so leaving it behind meant a freshly-reset
+        # profile was still scored against GitHub skills it no longer showed
+        # the user anywhere. Clearing github_fetched_username alongside the
+        # rest keeps needs_github_refetch()'s username-change comparison
+        # honest, and the status/timestamp reset forces a clean re-fetch
+        # rather than serving a pre-reset result for the remaining TTL.
+        metadata.extracted_github_skills = None
+        metadata.github_data_fetched_at = None
+        metadata.github_fetch_status = None
+        metadata.github_fetched_username = None
 
     db.commit()
 

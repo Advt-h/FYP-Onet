@@ -45,9 +45,25 @@ _LABEL_COLON_PATTERN = re.compile(r"^[A-Za-z][\w /&()-]{0,40}:")
 SECTION_ALIASES: dict[str, list[str]] = {
     "SKILLS": ["skills", "technical skills", "core competencies", "skills & tools"],
     "EXPERIENCE": ["experience", "work experience", "professional experience", "employment"],
-    "EDUCATION": ["education", "academic background"],
+    "EDUCATION": [
+        "education",
+        "academic background",
+        "academic qualifications",
+        "educational background",
+        "education & qualifications",
+        "qualifications",
+        "academic details",
+    ],
     "PROJECTS": ["projects", "personal projects", "academic projects", "key projects"],
-    "CERTIFICATIONS": ["certifications", "certificates", "licenses"],
+    "CERTIFICATIONS": [
+        "certifications",
+        "certificates",
+        "licenses",
+        "licenses & certifications",
+        "certifications & licenses",
+        "courses & certifications",
+        "professional certifications",
+    ],
 }
 
 # Intentionally excluded (observed as real resume headers during testing,

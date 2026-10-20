@@ -17,7 +17,11 @@ from app.taxonomy.onet_loader import (
 # Bumped 3->4 when certification extraction was added: certifications and
 # skills are always extracted together in one pass, so they share this one
 # version gate rather than each having their own.
-EXTRACTOR_VERSION = 4
+# Bumped 4->5 when extraction stopped depending on PYTHONHASHSEED: SkillNER
+# ties are now broken shortest-skill-first rather than by hash-seed-0 set
+# order, so a cached result can differ from what extraction now returns for
+# the same resume (e.g. "jenkins 2" -> "jenkins"). Re-extract rather than mix.
+EXTRACTOR_VERSION = 5
 
 FUZZY_THRESHOLD = 85
 FUZZY_MIN_TOKEN_LENGTH = 3
@@ -136,9 +140,12 @@ def _normalize(skill: str) -> str:
 
 
 def _compile_patterns(vocabulary: set[str]) -> list[tuple[re.Pattern, str]]:
+    # sorted(): iterating the set directly made the order of extract_skills()'s
+    # output depend on the per-process hash seed. Order is not cosmetic -- it
+    # becomes the row order of the OTT cost matrix downstream.
     return [
         (re.compile(rf"(?<!\w){re.escape(normalized)}(?!\w)"), normalized)
-        for normalized in vocabulary
+        for normalized in sorted(vocabulary)
     ]
 
 
@@ -163,7 +170,9 @@ FULL_VOCABULARY: set[str] = {_normalize(s) for s in get_all_skill_vocabulary()}
 
 _PRIORITY_PATTERNS = _compile_patterns(PRIORITY_VOCABULARY)
 _FULL_PATTERNS = _compile_patterns(FULL_VOCABULARY - PRIORITY_VOCABULARY)
-_FUZZY_CANDIDATES = {s for s in PRIORITY_VOCABULARY if len(s) >= FUZZY_MIN_VOCAB_LENGTH}
+# A sorted tuple, not a set: process.extractOne() keeps the first of tied
+# scores, so candidate order decides fuzzy ties.
+_FUZZY_CANDIDATES = tuple(sorted(s for s in PRIORITY_VOCABULARY if len(s) >= FUZZY_MIN_VOCAB_LENGTH))
 _ALIAS_PATTERNS = _compile_alias_patterns(ALIAS_MAP)
 
 
@@ -214,7 +223,10 @@ def extract_skills(text: str) -> list[dict]:
                 "score": 100.0,
             }
 
-    for token in _extract_tokens(normalized_text) - matched_alias_tokens:
+    # sorted(): a token that matches first removes that skill from every later
+    # token's candidates, so iteration order can change WHICH skills match,
+    # not just their order.
+    for token in sorted(_extract_tokens(normalized_text) - matched_alias_tokens):
         candidates = [s for s in _FUZZY_CANDIDATES if s not in matches and _length_ratio_ok(token, s)]
         if not candidates:
             continue

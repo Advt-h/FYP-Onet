@@ -1,4 +1,5 @@
 import csv
+import re
 from pathlib import Path
 
 import requests
@@ -35,6 +36,13 @@ if "recommendation_diff" not in st.session_state:
 
 if "recommendation_react_trace" not in st.session_state:
     st.session_state.recommendation_react_trace = None
+
+# Compact snapshot of the last pipeline run's GitHub-enrichment outcome
+# (which skills GitHub contributed, plus any swallowed-then-surfaced fetch
+# error), so the "Skills from GitHub" diagnostic section survives reruns
+# without re-calling the pipeline. See _github_enrichment_snapshot().
+if "github_enrichment" not in st.session_state:
+    st.session_state.github_enrichment = None
 
 if "selected_page" not in st.session_state:
     st.session_state.selected_page = "Onboarding"
@@ -77,6 +85,36 @@ def get_error_message(response, fallback_message):
 
 def normalize_skill_name(value):
     return " ".join(str(value or "").strip().lower().split())
+
+
+_GITHUB_URL_PREFIXES = (
+    "https://github.com/",
+    "http://github.com/",
+    "https://www.github.com/",
+    "http://www.github.com/",
+    "www.github.com/",
+    "github.com/",
+)
+
+
+def normalize_github_username(value):
+    """Mirror of backend app.services.github_client.normalize_github_username --
+    strips a pasted profile URL / '@' / trailing path so the user sees the
+    bare login that actually gets stored. The backend re-normalizes on save,
+    so this is just immediate feedback, not the authoritative guard."""
+    if not value:
+        return ""
+    cleaned = str(value).strip()
+    lowered = cleaned.lower()
+    for prefix in _GITHUB_URL_PREFIXES:
+        if lowered.startswith(prefix):
+            cleaned = cleaned[len(prefix):]
+            break
+    cleaned = cleaned.strip().lstrip("@").strip("/")
+    for separator in ("/", "?", "#", " "):
+        if separator in cleaned:
+            cleaned = cleaned.split(separator, 1)[0]
+    return cleaned.strip()
 
 
 @st.cache_data
@@ -472,8 +510,9 @@ def show_onboarding():
         github_username = st.text_input(
             "GitHub username (optional)",
             value=profile.get("github_username") or "",
-            help="Public repos, languages, and README content will be used to "
-                 "supplement skills found in your resume.",
+            help="Just the username (e.g. octocat) -- a pasted profile URL is "
+                 "cleaned automatically. Public repos, languages, and README "
+                 "content are used to supplement skills found in your resume.",
         )
         submitted = st.form_submit_button("Save Profile")
 
@@ -483,6 +522,7 @@ def show_onboarding():
             for role in preferred_roles_text.split(",")
             if role.strip()
         ]
+        clean_github_username = normalize_github_username(github_username)
         profile_data = {
             "name": name,
             "education": education or None,
@@ -490,7 +530,7 @@ def show_onboarding():
             "career_goal": career_goal or None,
             "preferred_roles": roles,
             "preferred_location": preferred_location or None,
-            "github_username": github_username.strip() or None,
+            "github_username": clean_github_username or None,
         }
 
         response = api_request(
@@ -503,6 +543,8 @@ def show_onboarding():
 
         if response is not None and response.status_code == 200:
             st.success("Profile saved successfully.")
+            if clean_github_username and clean_github_username != github_username.strip():
+                st.caption(f"GitHub username stored as: {clean_github_username}")
         elif response is not None:
             st.error(get_error_message(response, "Could not save profile"))
 
@@ -550,8 +592,13 @@ def show_onboarding():
     st.divider()
     _render_skill_management_section()
 
-    st.divider()
-    _render_certifications_education_section()
+    # Hidden for 2026-09-02 review -- education/cert entries have a known
+    # segmentation-quality issue (garbled raw_text, missing date_start, cert
+    # headers with a trailing colon not detected); see NOTES.md. Re-enable by
+    # uncommenting the divider + call below. _render_certifications_education_section()
+    # and all backend extraction/storage are untouched.
+    # st.divider()
+    # _render_certifications_education_section()
 
     st.divider()
     st.subheader("Target Role")
@@ -678,6 +725,31 @@ def format_match_score(match_score):
         score = score * 100
 
     return round(score, 3)
+
+
+# Matches a per-skill coverage suffix the synthesis model sometimes appends to
+# a missing skill, e.g. "kubernetes – fulfillment ratio 0.759",
+# "terraform (fulfilment ratio: 0.76)", "docker — coverage 0.7". The backend
+# no longer passes fulfillment_ratio into the synthesis prompt (see
+# _build_synthesis_payload in pipeline.py), so this is a display-side
+# belt-and-suspenders scrub for older cached reports or stray phrasing. The
+# best-fit percentage ("95.735%") and other prose numbers are left untouched --
+# this only fires right after the words "fulfil(l)ment"/"coverage".
+_PER_SKILL_RATIO_SUFFIX_RE = re.compile(
+    r"\s*[–—:(\-]*\s*"
+    r"(?:fulfil?lment|coverage)\s*(?:ratio|score|level)?"
+    r"(?:\s+(?:of|is|at))?"
+    r"\s*[:=]?\s*"
+    r"\d+(?:\.\d+)?%?"
+    r"\s*\)?",
+    re.IGNORECASE,
+)
+
+
+def _strip_per_skill_ratios(text):
+    if not text:
+        return text
+    return _PER_SKILL_RATIO_SUFFIX_RE.sub("", text)
 
 
 def _normalize_cache_debug_value(value):
@@ -958,6 +1030,213 @@ def _render_recommendation_diff(diff):
             st.info(f"Newly showing as missing: {', '.join(diff['newly_missing'])}")
 
 
+def _github_enrichment_snapshot(payload, from_resync):
+    """Distil a pipeline response down to what the 'Skills from GitHub' section
+    needs, so it can be stashed in session_state and re-rendered on later
+    reruns without re-calling the pipeline.
+
+    skill_names = every merged skill tagged source == "github" -- i.e. the
+    skills GitHub *won* the confidence tie for, which is exactly "what
+    enrichment added beyond the resume" (a skill the resume also matched more
+    confidently stays source == "resume" after _merge_skill_sources()).
+    error = the backend's now-surfaced fetch-failure reason (rate limit / bad
+    username / network), or None if the fetch didn't fail."""
+    extracted_skills = payload.get("extracted_skills") or []
+    stage_errors = payload.get("stage_errors") or {}
+    return {
+        "skill_names": sorted(
+            skill.get("skill", "")
+            for skill in extracted_skills
+            if skill.get("source") == "github"
+        ),
+        "total_skills": len(extracted_skills),
+        "error": stage_errors.get("enrich_with_github_skills"),
+        "from_resync": bool(from_resync),
+    }
+
+
+def _render_github_skills_section():
+    """Secondary, expandable diagnostic: did GitHub enrichment actually
+    contribute skills, and if not, why. Prefers the last pipeline run's
+    snapshot (immediate before/after feedback right after a Resync); falls
+    back to /debug/cache-state for fetch-status / username-set / raw count
+    when there's no fresh run this session or the contributed set is empty."""
+    snapshot = st.session_state.get("github_enrichment")
+    github_skill_names = list((snapshot or {}).get("skill_names") or [])
+
+    # Only spend a round trip when the snapshot alone can't tell the whole
+    # story: no run yet this session, or a run that added nothing and didn't
+    # error (need fetch_status / username to say *why* it was empty).
+    cache_state = None
+    if not github_skill_names and not (snapshot and snapshot.get("error")):
+        response = api_request(
+            "GET",
+            "/debug/cache-state",
+            headers=get_auth_headers(),
+            spinner_text="Checking GitHub enrichment status...",
+        )
+        if response is not None and response.status_code == 200:
+            cache_state = response.json()
+
+    if snapshot is None and cache_state is None:
+        return  # nothing to report at all
+
+    error = snapshot.get("error") if snapshot else None
+    fetch_status = cache_state.get("github_fetch_status") if cache_state else None
+    fetched_username = cache_state.get("github_username") if cache_state else None
+    raw_github_count = cache_state.get("github_skills_count") if cache_state else None
+
+    header = (
+        f"Skills from GitHub ({len(github_skill_names)})"
+        if snapshot
+        else "Skills from GitHub"
+    )
+    expanded = bool(snapshot and snapshot.get("from_resync"))
+    with st.expander(header, expanded=expanded):
+        if github_skill_names:
+            st.caption(
+                "Skills GitHub added to your profile beyond what your resume "
+                "already covered — extracted from your public repo names, "
+                "primary languages, and README text."
+            )
+            st.write(", ".join(github_skill_names))
+            return
+
+        # Contributed set is empty -- say why, using the fields the earlier
+        # silent-failure fix added (snapshot["error"] on a fresh run, plus
+        # /debug/cache-state's github_fetch_status / github_username otherwise).
+        if error:
+            st.warning(f"GitHub sync failed: {error}")
+            st.caption(
+                "Resolve the cause (or wait out a rate limit), then click "
+                "'Resync GitHub & Regenerate'."
+            )
+        elif fetch_status == "failed":
+            st.warning(
+                "The last GitHub sync failed. Click 'Resync GitHub & "
+                "Regenerate' to retry — a failed sync is never cached, so it "
+                "re-attempts immediately."
+            )
+        elif cache_state is not None and not fetched_username:
+            st.info(
+                "No GitHub username has been synced. Add one on the Onboarding "
+                "page, then use 'Resync GitHub & Regenerate' to pull in skills "
+                "from your public repos."
+            )
+        elif cache_state is not None and fetch_status is None:
+            st.info(
+                "GitHub hasn't been synced for the current profile yet. Click "
+                "'Resync GitHub & Regenerate' to fetch it."
+            )
+        elif raw_github_count and snapshot is not None:
+            # snapshot present => merged github-sourced count is genuinely 0,
+            # so the raw skills GitHub read were all already in the resume.
+            st.info(
+                f"GitHub sync succeeded and read {raw_github_count} skill(s) from "
+                "your repos, but they were all already covered by your resume — "
+                "nothing new to add. That's a normal outcome."
+            )
+        elif raw_github_count:
+            st.info(
+                f"GitHub sync succeeded — {raw_github_count} skill(s) read from "
+                "your repos. Generate a recommendation to see which were merged "
+                "into your profile."
+            )
+        else:
+            st.info(
+                "GitHub sync found no additional skills beyond your resume. "
+                "That's a real outcome, not a failure."
+            )
+        if snapshot is None:
+            st.caption("Run a recommendation to see which skills GitHub contributes.")
+
+
+def _run_recommendation_pipeline(
+    target_role,
+    use_react_mode,
+    has_resume_this_session,
+    previous_recommendation,
+    force_github_refresh=False,
+):
+    """Shared by the 'Generate Recommendation' and 'Resync GitHub & Regenerate'
+    buttons. force_github_refresh threads through to the backend's
+    run_pipeline_cached() -> needs_github_refetch(), bypassing the 24h GitHub
+    cache TTL; the resync path always uses the reliable non-agentic endpoint
+    (the ReAct route doesn't accept the flag). Returns the recommendation to
+    render (new one, the previous one on a transport/HTTP failure, or None
+    when the run produced no ranked roles)."""
+    data = {"target_role": target_role}
+    if force_github_refresh:
+        data["force_github_refresh"] = "true"
+
+    use_react = use_react_mode and not force_github_refresh
+    request_kwargs = {
+        "headers": get_auth_headers(),
+        "data": data,
+        "spinner_text": (
+            "Running agentic orchestration (the LLM is deciding which steps to "
+            "run -- this can take a bit longer)..."
+            if use_react
+            else "Generating recommendation (first run may take a bit longer "
+            "while the embedding model loads)..."
+        ),
+        "timeout": 180 if use_react else 120,
+    }
+    if has_resume_this_session:
+        request_kwargs["files"] = {
+            "file": (
+                st.session_state.resume_filename or "resume.pdf",
+                st.session_state.resume_bytes,
+                "application/pdf",
+            )
+        }
+    # else: omit "files" entirely -- the backend's run_pipeline_cached() takes
+    # its no-file branch and serves resume skills straight from cached
+    # UserMetadata (GitHub enrichment still runs regardless).
+
+    endpoint = "/agent/run-pipeline-react" if use_react else "/agent/run-pipeline-cached"
+    response = api_request("POST", endpoint, **request_kwargs)
+
+    if response is None:
+        return previous_recommendation
+    if response.status_code == 503:
+        st.error(
+            get_error_message(
+                response,
+                "Agentic mode is unavailable (GROQ_API_KEY not configured on the backend).",
+            )
+        )
+        return previous_recommendation
+    if response.status_code != 200:
+        st.error(get_error_message(response, "Could not generate recommendation"))
+        return previous_recommendation
+
+    payload = response.json()
+    # Stash the GitHub-enrichment outcome before the ranked-roles early return
+    # -- the "Skills from GitHub" section should report a failed/empty sync
+    # even when no role could be ranked.
+    st.session_state.github_enrichment = _github_enrichment_snapshot(
+        payload, from_resync=force_github_refresh
+    )
+
+    if not payload.get("ranked_roles"):
+        st.session_state.recommendation_result = None
+        st.session_state.recommendation_diff = None
+        st.session_state.recommendation_react_trace = None
+        st.info("No recommendations found for that role selection.")
+        return None
+
+    recommendation = agent_pipeline_response_to_recommendation(payload)
+    st.session_state.recommendation_result = recommendation
+    st.session_state.recommendation_diff = _build_recommendation_diff(
+        previous_recommendation, recommendation
+    )
+    st.session_state.recommendation_react_trace = (
+        payload.get("react_trace") if use_react else None
+    )
+    return recommendation
+
+
 def show_recommendation():
     st.header("Recommendation")
     st.divider()
@@ -1040,64 +1319,36 @@ def show_recommendation():
             ),
         )
 
-    if st.button("Generate Recommendation", disabled=not is_catalog_role):
-        previous_recommendation = st.session_state.recommendation_result
-        data = {"target_role": target_role}
-        request_kwargs = {
-            "headers": get_auth_headers(),
-            "data": data,
-            "spinner_text": (
-                "Running agentic orchestration (the LLM is deciding which "
-                "steps to run -- this can take a bit longer)..."
-                if use_react_mode
-                else "Generating recommendation (first run may take a bit "
-                "longer while the embedding model loads)..."
+    generate_col, resync_col = st.columns([2, 1])
+    with generate_col:
+        generate_clicked = st.button(
+            "Generate Recommendation", disabled=not is_catalog_role
+        )
+    with resync_col:
+        resync_clicked = st.button(
+            "Resync GitHub & Regenerate",
+            disabled=not is_catalog_role,
+            help=(
+                "Bypass the 24-hour GitHub cache and re-fetch your public "
+                "repos, languages, and READMEs now, then regenerate. Use this "
+                "after adding or fixing your GitHub username, or if enrichment "
+                "returned nothing. Always runs the standard (non-agentic) path."
             ),
-            "timeout": 180 if use_react_mode else 120,
-        }
-        if has_resume_this_session:
-            request_kwargs["files"] = {
-                "file": (
-                    st.session_state.resume_filename or "resume.pdf",
-                    st.session_state.resume_bytes,
-                    "application/pdf",
-                )
-            }
-        # else: omit "files" entirely -- no file part is sent at all, so the
-        # backend's run_pipeline_cached() takes its no-file branch and
-        # serves straight from this user's cached UserMetadata. (Not reached
-        # when use_react_mode is True -- that path always has a file, per
-        # the has_resume_this_session gate above.)
+        )
 
-        endpoint = "/agent/run-pipeline-react" if use_react_mode else "/agent/run-pipeline-cached"
-        response = api_request("POST", endpoint, **request_kwargs)
+    if generate_clicked or resync_clicked:
+        recommendation = _run_recommendation_pipeline(
+            target_role,
+            use_react_mode,
+            has_resume_this_session,
+            previous_recommendation=st.session_state.recommendation_result,
+            force_github_refresh=resync_clicked,
+        )
 
-        if response is not None and response.status_code == 200:
-            payload = response.json()
-            if payload.get("ranked_roles"):
-                recommendation = agent_pipeline_response_to_recommendation(payload)
-                st.session_state.recommendation_result = recommendation
-                st.session_state.recommendation_diff = _build_recommendation_diff(
-                    previous_recommendation, recommendation
-                )
-                st.session_state.recommendation_react_trace = (
-                    payload.get("react_trace") if use_react_mode else None
-                )
-            else:
-                st.session_state.recommendation_result = None
-                st.session_state.recommendation_diff = None
-                st.session_state.recommendation_react_trace = None
-                recommendation = None
-                st.info("No recommendations found for that role selection.")
-        elif response is not None and response.status_code == 503:
-            st.error(
-                get_error_message(
-                    response,
-                    "Agentic mode is unavailable (GROQ_API_KEY not configured on the backend).",
-                )
-            )
-        elif response is not None:
-            st.error(get_error_message(response, "Could not generate recommendation"))
+    # Diagnostic/confidence signal, kept visually secondary to the skill-gap
+    # results below -- shows what GitHub enrichment contributed (or why it
+    # didn't), using the run that the buttons above just fired.
+    _render_github_skills_section()
 
     if recommendation:
         diff = st.session_state.get("recommendation_diff")
@@ -1127,9 +1378,10 @@ def show_recommendation():
                 st.subheader("Career Readiness Report")
                 st.caption("Generated from computed data (AI summary unavailable)")
 
+            report_body = _strip_per_skill_ratios(recommendation.get("final_report", ""))
             report_html = f"""
             <div style="border-left: 4px solid #00bcd4; padding-left: 16px; color: #e0e0e0;">
-                {recommendation.get('final_report', '')}
+                {report_body}
             </div>
             """
             st.markdown(report_html, unsafe_allow_html=True)

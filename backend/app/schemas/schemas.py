@@ -1,12 +1,19 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.services.github_client import normalize_github_username
 
 
 class UserCreate(BaseModel):
-    email: str
-    password: str
+    # A deliberately loose shape check (something@something.tld) rather than
+    # EmailStr, which would add the email-validator dependency. Registration
+    # is open on the public deployment, so an empty password or a non-email
+    # username is no longer accepted. Login is unaffected: existing accounts
+    # keep working whatever they were registered with.
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=254)
+    password: str = Field(min_length=8, max_length=128)
 
 
 class UserLogin(BaseModel):
@@ -27,6 +34,18 @@ class ProfileCreate(BaseModel):
     preferred_roles: list[str] = []
     preferred_location: str | None = None
     github_username: str | None = None
+
+    @field_validator("github_username", mode="before")
+    @classmethod
+    def _clean_github_username(cls, value):
+        # Users routinely paste a full profile URL
+        # (https://github.com/octocat) or "@octocat" instead of a bare login;
+        # storing that verbatim makes github_client's /users/{username}/repos
+        # call 404 and -- pre-Step-12 -- fail silently. Normalize here so the
+        # stored value is always something the GitHub API can resolve.
+        if not isinstance(value, str):
+            return value
+        return normalize_github_username(value)
 
 
 class ProfileResponse(ProfileCreate):
@@ -86,6 +105,12 @@ class CacheStateResponse(BaseModel):
     ott_num_iters: int | None = None
     would_reextract_skills: bool
     would_recompute_ott: bool
+    # The username the cached GitHub data was fetched under, not the one
+    # currently set on the profile. See UserMetadata.github_fetched_username.
+    github_fetched_username: str | None = None
+    github_fetch_status: str | None = None
+    github_data_fetched_at: datetime | None = None
+    github_skills_count: int | None = None
 
 
 class UserProfileMemorySchema(BaseModel):

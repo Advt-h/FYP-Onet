@@ -46,49 +46,41 @@ Two hard requirements, both easy to get wrong:
    mistake -- `backend/career_growth.db` is the one actually in use; the root one
    is a leftover artifact, not a second real database.
 
-2. **`PYTHONHASHSEED=0` is REQUIRED (not optional)** before starting this process --
-   see the comment at the top of `backend/app/main.py`, which will refuse to start
-   without it. SkillNER (`backend/app/services/skillner_matcher.py`) has internal
-   set()-based tie-breaking that is otherwise non-deterministic across process
-   restarts (confirmed: the same resume's SKILLS section produced different
-   SkillNER matches -- e.g. `"microsoft visual studio"` vs. `"visual studio
-   online"` vs. `"visual studio extensibility"` -- across separate `python`
-   invocations with the default random hash seed, and was perfectly stable across
-   repeated runs once `PYTHONHASHSEED=0` was set). Its output feeds the merged
-   skill profile that reaches OTT scoring, which must stay deterministic end to
-   end -- this is not cosmetic.
+2. **`PYTHONHASHSEED` is no longer needed** (it used to be mandatory, and
+   `main.py` refused to start without `PYTHONHASHSEED=0`). The cause was SkillNER
+   breaking score ties in `set()`-iteration order: string hashing is randomised
+   per process, so the same text gave different skills in different processes
+   (measured over 8 hash seeds: "jenkins" vs "jenkins 2", "jira" vs "jira
+   studio", "git flow" vs "git (version control system)"). Pinning the seed only
+   froze one arbitrary order, couldn't be set from `.env`, and would have crashed
+   the server on any host that didn't export it (the Procfile doesn't).
 
-   This CANNOT be set via `.env`/`load_dotenv()` like `GROQ_API_KEY`/`SECRET_KEY`
-   are -- Python fixes its hash seed at interpreter startup, before any
-   application code (including `load_dotenv()`) runs, so a `.env` entry would
-   silently do nothing. It must be set in the shell, before the `uvicorn`/`python`
-   command itself, and the working directory must be `backend/`:
+   Now the tie-break is explicit -- shortest skill first, then name, then id
+   (`backend/app/services/skillner_determinism.py`) -- and
+   `skill_extractor.py` iterates its sets in sorted order. `EXTRACTOR_VERSION`
+   went 4 -> 5 so cached extractions made under the old order are redone.
+   Checked by `tests/test_extraction_determinism.py` and, in more depth, by
+   `python scripts/investigations/measure_hash_seed_sensitivity.py`.
+
+   The working directory must still be `backend/`:
 
 ```cmd
 :: cmd.exe, from project root, with venv activated
 cd backend
-set PYTHONHASHSEED=0
-python -m uvicorn app.main:app --reload
-```
-
-```powershell
-# PowerShell, from project root, with venv activated
-cd backend
-$env:PYTHONHASHSEED = "0"
 python -m uvicorn app.main:app --reload
 ```
 
 ```bash
-# bash / git-bash, from project root, with venv activated
+# bash / git-bash / PowerShell, from project root, with venv activated
 cd backend
-PYTHONHASHSEED=0 python -m uvicorn app.main:app --reload
+python -m uvicorn app.main:app --reload
 ```
 
 Serves the API at `http://127.0.0.1:8000`; interactive docs at `/docs`.
 
 ## Run Frontend
 ```bash
-# in a separate terminal, from project root (no PYTHONHASHSEED / cwd requirement --
+# in a separate terminal, from project root (no cwd requirement --
 # streamlit_app.py doesn't import the `app` package, and resolves paths via
 # Path(__file__), not cwd)
 streamlit run frontend/streamlit_app.py
@@ -101,13 +93,11 @@ Expects the backend already running at `http://127.0.0.1:8000` (hardcoded
 framework, no raised assertions, `if __name__ == "__main__":` + print()-based
 reporting (see `compare_matching_methods_standalone.py`'s module docstring for the
 convention). Same cwd requirement as the backend server (top-level `from app.*`
-imports), and the same `PYTHONHASHSEED=0` requirement for any script touching
-SkillNER-derived skill extraction (e.g. `test_skillner_matcher_standalone.py`,
-`test_recommender_ott_standalone.py`) -- simplest to always set it:
+imports). No `PYTHONHASHSEED` needed any more (see Run Backend, item 2):
 
 ```bash
 cd backend
-PYTHONHASHSEED=0 python tests/test_recommender_ott_standalone.py
+python tests/test_recommender_ott_standalone.py
 ```
 
 ## Git Commands
@@ -190,7 +180,7 @@ Potential future fix: a stopword/generic-noun exclusion list for `FULL_VOCABULAR
 
 - **Design decisions made during implementation, not separately re-confirmed with the user**: (1) uses only the primary `language` field already included free in the repos-list response, not the separate per-repo `/languages` byte-breakdown endpoint — halves API cost (no extra per-repo call) for a byte-weighted breakdown that wasn't needed here. (2) Repos capped to the 20 most-recently-pushed (`sort=pushed&direction=desc`) — bounds pipeline latency (one HTTP round-trip per README), not rate-limit fear; the PAT-authenticated 5,000/hour budget has ample headroom even without a cap. (3) `extracted_github_skills` is cached in its own `UserMetadata` column, separate from `extracted_skills` (resume-only, Step 2/3's hash-based invalidation untouched) — the two are merged into one unified profile at pipeline read time via `_merge_skill_sources()`, satisfying "one profile, not a parallel store" for consumers (OTT scoring) while keeping each source's independent invalidation trigger (resume hash vs. GitHub TTL) from being entangled.
 
-- **Not built this pass**: a dedicated API route/UI button for an explicit "refresh my GitHub data now" action. The underlying support exists (`needs_github_refetch(..., force=True)` bypasses the 24h TTL), but nothing currently calls it with `force=True` — today, a stale cache only refreshes automatically after the TTL expires. Wiring an explicit refresh control is a reasonable, small follow-up, not core to this pass.
+- **Not built this pass** (Step 4): a dedicated API route/UI button for an explicit "refresh my GitHub data now" action. The underlying support exists (`needs_github_refetch(..., force=True)` bypasses the 24h TTL), but nothing currently calls it with `force=True` — today, a stale cache only refreshes automatically after the TTL expires. Wiring an explicit refresh control is a reasonable, small follow-up, not core to this pass. **Resolved in Step 12**: `force_github_refresh` now threads `run_pipeline_cached()` -> `needs_github_refetch()`, exposed on `/agent/run-pipeline-cached` and a "Resync GitHub & Regenerate" button. See the Step 12 section below.
 
 - **`GITHUB_TOKEN` env var**: optional but strongly recommended for real usage — unauthenticated requests are capped at 60/hour (a user with more than ~59 non-fork repos would exhaust it in a single fetch), a personal access token raises that to 5,000/hour. Set the same way `GROQ_API_KEY` already is (`.env` + `load_dotenv()`, read via `os.getenv()` in `github_client.py`) -- unlike `PYTHONHASHSEED` (see "Run Backend" above), this one genuinely works via `.env`, since it's read well after `load_dotenv()` has already populated `os.environ`, not at interpreter startup. Runs fine unauthenticated too (confirmed via the live `octocat` integration test) for low-volume/test use.
 
@@ -221,3 +211,26 @@ Fixed structurally, not just patched at the crash site:
 - **Verified live**, not assumed: the exact two-request crash scenario (fresh upload, then same-resume regenerate) re-run post-fix with no crash and a real score both times; a manual-skill-add scenario run through ReAct specifically (mirroring Step 9's flagship verification) confirmed reflected even on a cache-trusting run; the 8-iteration safety cap re-confirmed via a deterministic forced-`max_iterations=1` test (no crash, no infinite loop, always returns a `final_report`); OTT-opacity re-confirmed -- every real tool call in the live trace logged `args='{}'`, matching the zero-parameter schemas.
 
 **Frontend integration**: wired as an explicit opt-in checkbox ("Try the experimental agentic orchestration mode") on the Recommendation page in `streamlit_app.py`, calling `/agent/run-pipeline-react` instead of `/agent/run-pipeline-cached` only when checked (and only offered when a resume is attached this session, since the ReAct route requires a file). `run_pipeline_cached()` remains the default every user sees unless they deliberately opt in -- justified given the control path just demonstrated it could silently degrade on the most common real scenario before this fix, against nine steps of hardening behind the deterministic default.
+
+## Bug fix — GitHub enrichment failed silently (Step 12, Sept 2026) — DONE
+
+**Symptom**: GitHub skill enrichment contributed nothing even with a valid username set, and nothing in the pipeline response said why. Two compounding causes, both fixed:
+
+1. **`github_client.py` swallowed every real failure.** `fetch_user_repos()`/`fetch_repo_readme()` caught *all* `requests.RequestException` (403 rate limit, 404 bad username, 401 bad token, timeout, network) and returned `[]`/`""`, logging only a WARNING on a `propagate=False` logger. That empty return was one layer *below* `@stage`'s exception capture, so `state["stage_errors"]` stayed clean -- a rate-limited fetch looked identical to "user genuinely has no GitHub skills." **Fix**: new `GitHubFetchError(message, kind)` (`kind` ∈ `rate_limit|auth|not_found|timeout|network|http_error`), raised by both functions on a real failure via `_classify_request_exception()`. `fetch_repo_readme()` still returns `""` for a 404 specifically (no README is normal). `enrich_with_github_skills_tool()` catches `GitHubFetchError`, writes a human-readable `state["stage_errors"]["enrich_with_github_skills"]` (`"GitHub fetch failed for 'foo': ... rate limit ..."`), and persists `github_fetch_status="failed"`.
+
+2. **A failed fetch poisoned the cache for 24h.** `needs_github_refetch()` treated `extracted_github_skills is not None` as "fresh," so a failure that saved `[]` was served as valid until the TTL expired, with no way to force a retry (`force_github_refresh` was hardcoded `False` at every call site). **Fix**: new `UserMetadata.github_fetch_status` column (`"success"|"failed"|NULL`; idempotent `ALTER TABLE` in `init_db.py`, auto-applied on startup like every prior column). `needs_github_refetch()` now requires `github_fetch_status == "success"` for a cache hit -- `"failed"` or `NULL` (pre-Step-12 rows) always retry regardless of TTL. `save_github_skills()` takes `fetch_status="success"` by default.
+
+**Also in this pass**:
+- **Username sanitization**: `normalize_github_username()` (`github_client.py`) strips a pasted `https://github.com/`, `@`, and any trailing `/repo?query#frag` -> bare login. Applied authoritatively via a `field_validator` on `ProfileCreate.github_username` (backend), and mirrored in `streamlit_app.py` for immediate feedback ("GitHub username stored as: …").
+- **`GITHUB_TOKEN` wiring confirmed correct**: `main.py`'s `load_dotenv()` runs before any `app.*` import, and `github_client._headers()` reads `os.getenv("GITHUB_TOKEN")` at call time and attaches `Authorization: Bearer …` on every request. `fetch_github_skill_text()` now logs `auth=token|none` per fetch so a missing token is visible in logs. New `github_auth_mode()` helper.
+- **Force-refresh path**: `force_github_refresh` threads `run_pipeline_cached()` -> `enrich_with_github_skills_tool()` -> `needs_github_refetch(force=…)`. Exposed as `force_github_refresh: bool = Form(False)` on `/agent/run-pipeline-cached`, and a **"Resync GitHub & Regenerate"** button on the Recommendation page (always uses the non-agentic path -- the ReAct route doesn't take the flag). The run's GitHub outcome is surfaced in the UI via the "Skills from GitHub" section below (`_github_enrichment_snapshot()` / `_render_github_skills_section()`).
+- **Observability**: `/debug/cache-state` now returns `github_username` / `github_fetch_status` / `github_data_fetched_at` / `github_skills_count`, so this failure class is diagnosable without opening the DB.
+- **"Skills from GitHub" UI section** (`streamlit_app.py`): a secondary `st.expander` on the Recommendation page, rendered right after the Generate/Resync buttons. Lists the merged skills tagged `source == "github"` (what GitHub *won the confidence tie for* -- a skill the resume also matched more strongly stays `source == "resume"` after `_merge_skill_sources()`, so this is genuinely "what enrichment added"). No backend tagging change was needed -- `_flatten_profile_skills()` already tags `source: "resume"` and `_extract_github_skills()` tags `source: "github"`, and `_to_response()` already returns `extracted_skills` (with `source`) + `stage_errors`. When the contributed set is empty the section explains why from a per-run snapshot (`st.session_state.github_enrichment`, holding the `source=="github"` names + `stage_errors["enrich_with_github_skills"]`) and, only when that can't tell the whole story, one `/debug/cache-state` call: distinguishes fetch-failed (shows the real error), no-username-synced, never-synced, and "succeeded but nothing new beyond the resume" (a real outcome, said so plainly). Auto-expands right after a Resync; collapsed otherwise.
+- **Tests**: `test_github_client_standalone.py` -- `test_fetch_failure_raises_typed_error` (replaces the old "returns empty" test) covers all 5 `kind`s + README-404-is-not-an-error + README-rate-limit-is; `test_normalize_github_username` covers the URL/`@`/path cases. `test_user_metadata_standalone.py` section 4 gained the failed-fetch-always-retries + clean-recovery checks. New `test_github_enrichment_failure_standalone.py` is the automated form of the manual test: fetch raises -> `stage_errors` populated + `github_fetch_status="failed"` + resume skills untouched; then a successful run recovers (error gone, skill merged, status `"success"`) with no TTL wait. All pass.
+
+## UI polish — drop per-skill fulfillment ratios from the report (Sept 2026) — DONE
+
+The synthesis report's "## Skill gap analysis" section was rendering missing skills as e.g. `**kubernetes** – fulfillment ratio 0.759` -- a raw internal embedding-transport coverage number the user shouldn't see. This was **LLM-authored prose in `final_report`**, not a frontend render loop (the deterministic "Missing Skills" pills in `display_recommendation()` already show a bucketed label, no number). Two changes, both keeping `state["missing_skills"]` / the API response / debug views / the pills' sort order untouched:
+
+- **Backend (origin fix)**: `_build_synthesis_payload()` (`pipeline.py`) now passes `missing_skills` to the LLM as a plain list of skill-name strings (still worst-covered first -- `state["missing_skills"]` is pre-sorted), not `{skill, fulfillment_ratio}` dicts -- the model can't verbalize a number it was never given. `SYNTHESIS_SYSTEM_PROMPT` also gained an explicit rule: in "Skill gap analysis", name missing skills only, never attach a ratio/score/percentage/coverage value to an individual skill. The Ollama/template fallback path was already unaffected (it builds its own name-only list from `state["missing_skills"]`).
+- **Frontend (belt-and-suspenders)**: `_strip_per_skill_ratios()` (`streamlit_app.py`) regex-scrubs a trailing `– fulfil(l)ment/coverage ratio/score N[.N][%]` suffix from `final_report` just before it's rendered, for older cached reports or stray phrasing. Conservative -- only fires right after the words "fulfil(l)ment"/"coverage"; leaves the best-fit percentage and other prose numbers alone.

@@ -35,6 +35,77 @@ MAX_REPOS_TO_PROCESS = 20
 # mode is not meant for real user traffic.
 
 
+class GitHubFetchError(Exception):
+    """Raised by fetch_user_repos()/fetch_repo_readme() when a GitHub API call
+    fails for a *real* reason -- rate limit, missing/expired token, bad
+    username (404), timeout, or a network error -- as opposed to a
+    legitimately empty result (a user with zero non-fork repos, or a repo
+    with no README).
+
+    `kind` is a short machine tag:
+      "rate_limit" | "auth" | "not_found" | "timeout" | "network" | "http_error"
+    str(exc) is a human-readable one-liner suitable for dropping straight
+    into state["stage_errors"].
+
+    Before Step 12 these failures were swallowed (logged at WARNING on this
+    module's non-propagating logger, then `[]`/`""` returned), which made a
+    rate-limited or misconfigured fetch indistinguishable from "this user
+    genuinely has no GitHub skills" -- and let enrich_with_github_skills_tool()
+    persist that empty result as a valid 24h cache entry. Raising instead lets
+    the caller record the reason and mark the fetch failed so it retries."""
+
+    def __init__(self, message: str, kind: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+# Accepts what users actually paste into a "GitHub username" field: a bare
+# login, "@login", or a full/partial profile URL
+# (https://github.com/login, github.com/login/, www.github.com/login?tab=...).
+# Everything after the login (repo path, query string, fragment, trailing
+# slash) is dropped. Returns None for empty/whitespace-only input so callers
+# can treat "no username" uniformly.
+_GITHUB_URL_PREFIXES = (
+    "https://github.com/",
+    "http://github.com/",
+    "https://www.github.com/",
+    "http://www.github.com/",
+    "www.github.com/",
+    "github.com/",
+)
+
+
+def normalize_github_username(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+
+    lowered = cleaned.lower()
+    for prefix in _GITHUB_URL_PREFIXES:
+        if lowered.startswith(prefix):
+            cleaned = cleaned[len(prefix):]
+            break
+
+    cleaned = cleaned.strip().lstrip("@").strip("/")
+    # Keep only the first path segment (the login) -- drop any /repo, ?query
+    # or #fragment a pasted profile/repo URL carried along.
+    for separator in ("/", "?", "#", " "):
+        if separator in cleaned:
+            cleaned = cleaned.split(separator, 1)[0]
+
+    cleaned = cleaned.strip()
+    return cleaned or None
+
+
+def github_auth_mode() -> str:
+    """"token" if a GITHUB_TOKEN is present in the environment (5,000/hour
+    rate limit), "none" otherwise (60/hour, shared per source IP). Read at
+    call time, so it reflects the environment after main.py's load_dotenv()."""
+    return "token" if os.getenv(GITHUB_TOKEN_ENV_VAR) else "none"
+
+
 def _headers() -> dict:
     headers = {
         "Accept": "application/vnd.github+json",
@@ -46,6 +117,42 @@ def _headers() -> dict:
     return headers
 
 
+def _classify_request_exception(exc: requests.RequestException, *, context: str) -> GitHubFetchError:
+    """Maps a requests exception to a typed GitHubFetchError with a specific
+    `kind` and a message that names the concrete cause, so the pipeline can
+    surface "GitHub fetch failed for 'foo': rate limit exceeded" instead of a
+    bare empty result."""
+    if isinstance(exc, requests.Timeout):
+        return GitHubFetchError(f"{context}: request timed out after {REQUEST_TIMEOUT}s", "timeout")
+    if isinstance(exc, requests.ConnectionError):
+        return GitHubFetchError(f"{context}: network/connection error ({exc})", "network")
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        status_code = exc.response.status_code
+        rate_limit_remaining = exc.response.headers.get("X-RateLimit-Remaining")
+        if status_code == 401:
+            return GitHubFetchError(
+                f"{context}: authentication failed (HTTP 401) -- GITHUB_TOKEN is missing, "
+                "expired, or invalid",
+                "auth",
+            )
+        if status_code in (403, 429) and rate_limit_remaining == "0":
+            return GitHubFetchError(
+                f"{context}: GitHub API rate limit exceeded (HTTP {status_code}) -- set "
+                "GITHUB_TOKEN to raise the limit from 60/hour to 5,000/hour",
+                "rate_limit",
+            )
+        if status_code == 403:
+            return GitHubFetchError(
+                f"{context}: forbidden (HTTP 403) -- likely a rate limit, or a token "
+                "without the required scope",
+                "rate_limit",
+            )
+        if status_code == 404:
+            return GitHubFetchError(f"{context}: not found (HTTP 404) -- check the username", "not_found")
+        return GitHubFetchError(f"{context}: HTTP {status_code}", "http_error")
+    return GitHubFetchError(f"{context}: {type(exc).__name__}: {exc}", "network")
+
+
 def fetch_user_repos(username: str) -> list[dict]:
     """Public, non-fork repos for `username`, sorted by most-recently-pushed,
     capped at MAX_REPOS_TO_PROCESS. Forks are excluded by default -- GitHub's
@@ -53,10 +160,13 @@ def fetch_user_repos(username: str) -> list[dict]:
     get credited with whatever language/README content exists in a project
     they merely forked or cloned, not authored.
 
-    Fails soft: returns [] on any network/HTTP error, invalid username, or
-    rate-limit exhaustion -- same convention as job_scraper.scrape_jobs(),
-    so a GitHub-fetch failure degrades the pipeline rather than crashing it.
-    """
+    Returns [] only for a genuinely empty (non-fork) repo list. Raises
+    GitHubFetchError on any network/HTTP failure (bad username -> 404,
+    missing/expired GITHUB_TOKEN -> 401, rate-limit exhaustion -> 403/429,
+    timeout, connection error) -- the caller decides whether to fail soft or
+    record the reason (see enrich_with_github_skills_tool()). This replaces
+    the earlier swallow-and-return-[] behavior, which made a real outage
+    indistinguishable from "no GitHub skills"."""
     try:
         response = requests.get(
             f"{GITHUB_API_BASE}/users/{username}/repos",
@@ -73,20 +183,17 @@ def fetch_user_repos(username: str) -> list[dict]:
         repos = response.json()
         return [r for r in repos if not r.get("fork", False)]
     except requests.RequestException as exc:
-        # Silent-but-for-this-log-line is deliberate: a bad username, an
-        # expired/missing GITHUB_TOKEN, or an exhausted rate limit should
-        # never crash the pipeline (see the fails-soft docstring above), but
-        # it also shouldn't be indistinguishable from "this user genuinely
-        # has no GitHub skills to contribute" -- that would make a real
-        # outage or misconfigured token invisible during testing/a demo.
-        logger.warning("github_client: fetch_user_repos(username=%r) failed: %s", username, exc)
-        return []
+        error = _classify_request_exception(exc, context=f"fetch_user_repos(username={username!r})")
+        logger.warning("github_client: %s", error)
+        raise error from exc
 
 
 def fetch_repo_readme(owner: str, repo: str) -> str:
-    """Raw README text for owner/repo, or "" if the repo has none or the
-    request fails (rate limit, network error, private repo, etc.) -- fails
-    soft, same convention as fetch_user_repos()."""
+    """Raw README text for owner/repo, or "" if the repo simply has none
+    (HTTP 404 -- a normal, frequent case: small/example repos routinely skip
+    one). Raises GitHubFetchError for any other failure (rate limit, auth,
+    network, timeout) -- same "real failure is visible, not swallowed"
+    contract as fetch_user_repos()."""
     try:
         response = requests.get(
             f"{GITHUB_API_BASE}/repos/{owner}/{repo}/readme",
@@ -96,15 +203,17 @@ def fetch_repo_readme(owner: str, repo: str) -> str:
         response.raise_for_status()
         return response.text
     except requests.RequestException as exc:
-        # A 404 here just means this particular repo has no README -- a
-        # normal, frequent, expected case (small/example repos routinely
-        # skip one), not worth warning-level noise. Anything else (network
-        # error, rate limit, auth failure) is a real problem worth the same
-        # visibility as fetch_user_repos()'s failure log above.
-        if isinstance(exc, requests.HTTPError) and exc.response is not None and exc.response.status_code == 404:
+        if (
+            isinstance(exc, requests.HTTPError)
+            and exc.response is not None
+            and exc.response.status_code == 404
+        ):
             return ""
-        logger.warning("github_client: fetch_repo_readme(owner=%r, repo=%r) failed: %s", owner, repo, exc)
-        return ""
+        error = _classify_request_exception(
+            exc, context=f"fetch_repo_readme(owner={owner!r}, repo={repo!r})"
+        )
+        logger.warning("github_client: %s", error)
+        raise error from exc
 
 
 # Confirmed empirically (not assumed) against a real README (psf/requests) --
@@ -150,9 +259,16 @@ def fetch_github_skill_text(username: str) -> dict[str, str]:
       - readmes: cleaned (see clean_markdown_for_extraction()) README text,
         concatenated across repos.
 
-    Returns empty strings for all three if the user has no repos or the
-    fetch fails -- fetch_user_repos() already fails soft.
+    Returns empty strings for all three if the user has no non-fork repos.
+    Propagates GitHubFetchError (from fetch_user_repos()/fetch_repo_readme())
+    on a real fetch failure -- callers must decide how to handle it rather
+    than seeing a silent empty result.
     """
+    logger.info(
+        "github_client: fetching skill text for username=%r (auth=%s)",
+        username,
+        github_auth_mode(),
+    )
     repos = fetch_user_repos(username)
 
     repo_names = " ".join(r["name"] for r in repos)

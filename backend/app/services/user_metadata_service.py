@@ -30,39 +30,6 @@ def get_or_create_metadata(db: Session, user_id: int) -> UserMetadata:
     return metadata
 
 
-def save_profile_fields(
-    db: Session,
-    user_id: int,
-    name: str | None,
-    education: str | None,
-    experience_years: float | None,
-    career_goal: str | None,
-    preferred_roles: str | None,
-    preferred_location: str | None,
-) -> UserMetadata:
-    # github_username deliberately NOT written here anymore (Step 9 fix) --
-    # UserMetadata.github_username now means "the username GitHub data was
-    # last actually fetched under" (written solely by save_github_skills()
-    # below), distinct from UserProfile.github_username (the user's current
-    # desired value, saved separately by create_or_update_profile()). Writing
-    # the desired value here too made needs_github_refetch()'s username-change
-    # check compare metadata.github_username against itself -- always False,
-    # so a changed username never forced a refetch within the 24h TTL. See
-    # enrich_with_github_skills_tool() (pipeline.py), which now reads the
-    # desired username from UserProfile instead.
-    metadata = get_or_create_metadata(db, user_id)
-    metadata.name = name
-    metadata.education = education
-    metadata.experience_years = experience_years
-    metadata.career_goal = career_goal
-    metadata.preferred_roles = preferred_roles
-    metadata.preferred_location = preferred_location
-
-    db.commit()
-    db.refresh(metadata)
-    return metadata
-
-
 def compute_resume_hash(file_bytes: bytes) -> str:
     return hashlib.sha256(file_bytes).hexdigest()
 
@@ -128,11 +95,10 @@ def save_extracted_education(
     segmentation, see extract_education_section() in section_extractor.py)
     to UserMetadata.extracted_education.
 
-    Deliberately not to be confused with UserMetadata.education, a
-    manually-typed profile-form field (see save_profile_fields() above) --
-    unrelated to resume parsing, same distinction extracted_certifications
-    already draws against nothing (certifications has no manually-typed
-    counterpart). Each entry is {date_start, date_end, raw_text} only, no
+    Deliberately not to be confused with UserProfile.education, a
+    manually-typed form field unrelated to resume parsing. UserMetadata holds
+    only derived data now, so that distinction is structural rather than
+    something a comment has to carry (see migration 0002). Each entry is {date_start, date_end, raw_text} only, no
     separate institution/degree fields -- see EducationEntry's own comment
     (resume_profile.py) and NOTES.md's Step 3 section for why: real-fixture
     testing showed the title-resolution heuristic produces a wrong value
@@ -169,7 +135,16 @@ def needs_github_refetch(
         return True
 
     metadata = get_or_create_metadata(db, user_id)
-    if metadata.github_username != username:
+    # Only a fetch that actually succeeded counts as a cache hit. A prior
+    # *failed* fetch (rate limit, bad username, network error) also persists
+    # extracted_github_skills=[] with a recent github_data_fetched_at -- without
+    # this check that empty result would be served as valid for the full 24h
+    # TTL with no way to retry, which is exactly the silent-failure bug this
+    # guards against. "failed" or NULL (never fetched / pre-Step-12 rows) both
+    # force a retry regardless of TTL.
+    if metadata.github_fetch_status != "success":
+        return True
+    if metadata.github_fetched_username != username:
         return True
     if metadata.extracted_github_skills is None or metadata.github_data_fetched_at is None:
         return True
@@ -185,6 +160,7 @@ def save_github_skills(
     user_id: int,
     username: str,
     skills: list,
+    fetch_status: str = "success",
 ) -> UserMetadata:
     """Persists GitHub-derived skill matches (repo names + primary languages
     + README text, each run through extract_skills_with_skillner() and
@@ -196,11 +172,18 @@ def save_github_skills(
     column's own comment in models.py for why. Callers merge this with
     extracted_skills at read time to build the single unified skill profile
     the rest of the pipeline (and OTT scoring) actually consumes.
+
+    fetch_status records whether the fetch that produced `skills` actually
+    succeeded ("success") or failed ("failed" -- in which case `skills` is
+    typically []). needs_github_refetch() only treats a "success" row as a
+    valid cache hit, so a "failed" write here means the next pipeline run
+    retries instead of serving the empty list for 24h.
     """
     metadata = get_or_create_metadata(db, user_id)
-    metadata.github_username = username
+    metadata.github_fetched_username = username
     metadata.extracted_github_skills = skills
     metadata.github_data_fetched_at = datetime.now(timezone.utc)
+    metadata.github_fetch_status = fetch_status
 
     db.commit()
     db.refresh(metadata)
@@ -275,6 +258,12 @@ class CacheStatus:
     ott_num_iters: int | None
     would_reextract_skills: bool
     would_recompute_ott: bool
+    # GitHub-enrichment cache state -- lets the silent-failure class be
+    # diagnosed from /debug/cache-state without opening the DB.
+    github_fetched_username: str | None
+    github_fetch_status: str | None
+    github_data_fetched_at: datetime | None
+    github_skills_count: int | None
 
 
 def get_cache_status(db: Session, user_id: int) -> CacheStatus:
@@ -294,6 +283,12 @@ def get_cache_status(db: Session, user_id: int) -> CacheStatus:
     extracted_skills_populated = metadata.extracted_skills is not None
     extracted_skills_count = (
         len(metadata.extracted_skills) if extracted_skills_populated else None
+    )
+
+    github_skills_count = (
+        len(metadata.extracted_github_skills)
+        if metadata.extracted_github_skills is not None
+        else None
     )
 
     would_reextract_skills = needs_skill_reextraction(db, user_id, metadata.resume_hash)
@@ -319,4 +314,8 @@ def get_cache_status(db: Session, user_id: int) -> CacheStatus:
         ott_num_iters=metadata.ott_num_iters,
         would_reextract_skills=would_reextract_skills,
         would_recompute_ott=would_recompute_ott,
+        github_fetched_username=metadata.github_fetched_username,
+        github_fetch_status=metadata.github_fetch_status,
+        github_data_fetched_at=metadata.github_data_fetched_at,
+        github_skills_count=github_skills_count,
     )

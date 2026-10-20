@@ -1,0 +1,1222 @@
+{
+  "readiness_score": 0.9194067890422137,
+  "skill_gaps": [
+    {
+      "fulfillment_ratio": 0.6092433873310479,
+      "gap": 0.002258708743751168,
+      "received_mass": 0.00352163807705808,
+      "required_weight": 0.005780346820809248,
+      "skill": "Blackbaud The Raiser's Edge"
+    },
+    {
+      "fulfillment_ratio": 0.718794903487113,
+      "gap": 0.0016254629856236246,
+      "received_mass": 0.004154883835185624,
+      "required_weight": 0.005780346820809248,
+      "skill": "Firewall software"
+    },
+    {
+      "fulfillment_ratio": 0.7205425980070364,
+      "gap": 0.0016153607051616397,
+      "received_mass": 0.0041649861156476085,
+      "required_weight": 0.005780346820809248,
+      "skill": "Verilog"
+    },
+    {
+      "fulfillment_ratio": 0.7216892061330539,
+      "gap": 0.0016087329125256998,
+      "received_mass": 0.004171613908283548,
+      "required_weight": 0.005780346820809248,
+      "skill": "Magellan Firmware"
+    },
+    {
+      "fulfillment_ratio": 0.7448291074661525,
+      "gap": 0.0014749762574210838,
+      "received_mass": 0.0043053705633881644,
+      "required_weight": 0.005780346820809248,
+      "skill": "Embedded systems development software"
+    },
+    {
+      "fulfillment_ratio": 0.7459814994566786,
+      "gap": 0.0014683150320423206,
+      "received_mass": 0.004312031788766928,
+      "required_weight": 0.005780346820809248,
+      "skill": "Simulation program with integrated circuit emphasis SPICE"
+    },
+    {
+      "fulfillment_ratio": 0.7593911962914969,
+      "gap": 0.0013908023335751623,
+      "received_mass": 0.004389544487234086,
+      "required_weight": 0.005780346820809248,
+      "skill": "Snowflake"
+    },
+    {
+      "fulfillment_ratio": 0.7708082885665337,
+      "gap": 0.0013248075805402677,
+      "received_mass": 0.004455539240268981,
+      "required_weight": 0.005780346820809248,
+      "skill": "Version control software"
+    },
+    {
+      "fulfillment_ratio": 0.7753884388153008,
+      "gap": 0.0012983327236109777,
+      "received_mass": 0.004482014097198271,
+      "required_weight": 0.005780346820809248,
+      "skill": "National Instruments LabVIEW"
+    },
+    {
+      "fulfillment_ratio": 0.7856217631077296,
+      "gap": 0.0012391805600709275,
+      "received_mass": 0.004541166260738321,
+      "required_weight": 0.005780346820809248,
+      "skill": "Software development tools"
+    },
+    {
+      "fulfillment_ratio": 0.788690955331519,
+      "gap": 0.0012214395645576935,
+      "received_mass": 0.004558907256251555,
+      "required_weight": 0.005780346820809248,
+      "skill": "Single sign-on SSO"
+    },
+    {
+      "fulfillment_ratio": 0.7918131480219824,
+      "gap": 0.0012033922079654194,
+      "received_mass": 0.004576954612843829,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Internet Information Services (IIS)"
+    },
+    {
+      "fulfillment_ratio": 0.8062431294351446,
+      "gap": 0.0011199819107795108,
+      "received_mass": 0.0046603649100297375,
+      "required_weight": 0.005780346820809248,
+      "skill": "Enterprise application integration EAI software"
+    },
+    {
+      "fulfillment_ratio": 0.8125798329446039,
+      "gap": 0.001083353566794197,
+      "received_mass": 0.004696993254015051,
+      "required_weight": 0.005780346820809248,
+      "skill": "Web server software"
+    },
+    {
+      "fulfillment_ratio": 0.818955433872354,
+      "gap": 0.0010465003822407283,
+      "received_mass": 0.00473384643856852,
+      "required_weight": 0.005780346820809248,
+      "skill": "Tableau"
+    },
+    {
+      "fulfillment_ratio": 0.823988004551538,
+      "gap": 0.001017410378314809,
+      "received_mass": 0.004762936442494439,
+      "required_weight": 0.005780346820809248,
+      "skill": "IBM Terraform"
+    },
+    {
+      "fulfillment_ratio": 0.8264111160978329,
+      "gap": 0.0010034039531917173,
+      "received_mass": 0.004776942867617531,
+      "required_weight": 0.005780346820809248,
+      "skill": "Spring Boot"
+    },
+    {
+      "fulfillment_ratio": 0.8267494413802016,
+      "gap": 0.0010014483157213781,
+      "received_mass": 0.00477889850508787,
+      "required_weight": 0.005780346820809248,
+      "skill": "Web application software"
+    },
+    {
+      "fulfillment_ratio": 0.828082968259872,
+      "gap": 0.000993740067862011,
+      "received_mass": 0.004786606752947237,
+      "required_weight": 0.005780346820809248,
+      "skill": "Selenium"
+    },
+    {
+      "fulfillment_ratio": 0.8289645336806619,
+      "gap": 0.000988644313984613,
+      "received_mass": 0.004791702506824635,
+      "required_weight": 0.005780346820809248,
+      "skill": "Docker"
+    },
+    {
+      "fulfillment_ratio": 0.8294169625300253,
+      "gap": 0.0009860291183235535,
+      "received_mass": 0.004794317702485695,
+      "required_weight": 0.005780346820809248,
+      "skill": "StataCorp Stata"
+    },
+    {
+      "fulfillment_ratio": 0.8294523511281529,
+      "gap": 0.0009858245599528737,
+      "received_mass": 0.0047945222608563745,
+      "required_weight": 0.005780346820809248,
+      "skill": "JavaScript framework software"
+    },
+    {
+      "fulfillment_ratio": 0.8333412373111955,
+      "gap": 0.000963345449068234,
+      "received_mass": 0.004817001371741014,
+      "required_weight": 0.005780346820809248,
+      "skill": "Eclipse IDE"
+    },
+    {
+      "fulfillment_ratio": 0.8407247056883821,
+      "gap": 0.000920666441107618,
+      "received_mass": 0.00485968037970163,
+      "required_weight": 0.005780346820809248,
+      "skill": "Google Meet"
+    },
+    {
+      "fulfillment_ratio": 0.8413241983642373,
+      "gap": 0.0009172011655246394,
+      "received_mass": 0.004863145655284609,
+      "required_weight": 0.005780346820809248,
+      "skill": "Elasticsearch"
+    },
+    {
+      "fulfillment_ratio": 0.8422053338398918,
+      "gap": 0.0009121078968792381,
+      "received_mass": 0.00486823892393001,
+      "required_weight": 0.005780346820809248,
+      "skill": "Kubernetes"
+    },
+    {
+      "fulfillment_ratio": 0.8423641686877072,
+      "gap": 0.0009111897763716343,
+      "received_mass": 0.004869157044437614,
+      "required_weight": 0.005780346820809248,
+      "skill": "MathWorks Simulink"
+    },
+    {
+      "fulfillment_ratio": 0.8576044459143054,
+      "gap": 0.0008230956883566159,
+      "received_mass": 0.004957251132452632,
+      "required_weight": 0.005780346820809248,
+      "skill": "Splunk Enterprise"
+    },
+    {
+      "fulfillment_ratio": 0.8583693786262807,
+      "gap": 0.0008186741119868167,
+      "received_mass": 0.004961672708822432,
+      "required_weight": 0.005780346820809248,
+      "skill": "GitLab"
+    },
+    {
+      "fulfillment_ratio": 0.8586791916391753,
+      "gap": 0.0008168832853226865,
+      "received_mass": 0.004963463535486562,
+      "required_weight": 0.005780346820809248,
+      "skill": "Marketo Marketing Automation"
+    },
+    {
+      "fulfillment_ratio": 0.8592923124967337,
+      "gap": 0.0008133392341229265,
+      "received_mass": 0.004967007586686322,
+      "required_weight": 0.005780346820809248,
+      "skill": "Chef"
+    },
+    {
+      "fulfillment_ratio": 0.8610715479499789,
+      "gap": 0.0008030546361272898,
+      "received_mass": 0.0049772921846819584,
+      "required_weight": 0.005780346820809248,
+      "skill": "Amazon Redshift"
+    },
+    {
+      "fulfillment_ratio": 0.8694569488958038,
+      "gap": 0.0007545841104288796,
+      "received_mass": 0.005025762710380369,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apache Airflow"
+    },
+    {
+      "fulfillment_ratio": 0.8719379820916653,
+      "gap": 0.0007402428780828594,
+      "received_mass": 0.005040103942726389,
+      "required_weight": 0.005780346820809248,
+      "skill": "Border Gateway Protocol BGP"
+    },
+    {
+      "fulfillment_ratio": 0.8761674606571482,
+      "gap": 0.0007157950251031895,
+      "received_mass": 0.005064551795706059,
+      "required_weight": 0.005780346820809248,
+      "skill": "RESTful API"
+    },
+    {
+      "fulfillment_ratio": 0.8800430149138063,
+      "gap": 0.0006933929773768419,
+      "received_mass": 0.005086953843432406,
+      "required_weight": 0.005780346820809248,
+      "skill": "Prometheus"
+    },
+    {
+      "fulfillment_ratio": 0.8806949462139518,
+      "gap": 0.0006896245883586602,
+      "received_mass": 0.005090722232450588,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Azure DevOps Services"
+    },
+    {
+      "fulfillment_ratio": 0.8826798764099478,
+      "gap": 0.0006781510034107058,
+      "received_mass": 0.005102195817398542,
+      "required_weight": 0.005780346820809248,
+      "skill": "Oracle SQL Developer"
+    },
+    {
+      "fulfillment_ratio": 0.882836279979399,
+      "gap": 0.0006772469365352663,
+      "received_mass": 0.005103099884273982,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft SQL Server Integration Services SSIS"
+    },
+    {
+      "fulfillment_ratio": 0.8835215807988615,
+      "gap": 0.0006732856601221878,
+      "received_mass": 0.00510706116068706,
+      "required_weight": 0.005780346820809248,
+      "skill": "Red Hat Enterprise Linux"
+    },
+    {
+      "fulfillment_ratio": 0.8864004650754455,
+      "gap": 0.0006566447105465579,
+      "received_mass": 0.00512370211026269,
+      "required_weight": 0.005780346820809248,
+      "skill": "Red Hat OpenShift"
+    },
+    {
+      "fulfillment_ratio": 0.8875042101609554,
+      "gap": 0.0006502646811505468,
+      "received_mass": 0.0051300821396587015,
+      "required_weight": 0.005780346820809248,
+      "skill": "Salesforce software"
+    },
+    {
+      "fulfillment_ratio": 0.8894339969013279,
+      "gap": 0.0006391098445009949,
+      "received_mass": 0.005141236976308253,
+      "required_weight": 0.005780346820809248,
+      "skill": "Amazon Elastic Compute Cloud EC2"
+    },
+    {
+      "fulfillment_ratio": 0.8945451752683419,
+      "gap": 0.0006095654608766366,
+      "received_mass": 0.005170781359932612,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft SQL Server Reporting Services SSRS"
+    },
+    {
+      "fulfillment_ratio": 0.8981879490998713,
+      "gap": 0.0005885089647406283,
+      "received_mass": 0.00519183785606862,
+      "required_weight": 0.005780346820809248,
+      "skill": "jQuery"
+    },
+    {
+      "fulfillment_ratio": 0.8983571706268833,
+      "gap": 0.0005875308056249523,
+      "received_mass": 0.005192816015184296,
+      "required_weight": 0.005780346820809248,
+      "skill": "Drupal"
+    },
+    {
+      "fulfillment_ratio": 0.898608462129916,
+      "gap": 0.0005860782535843006,
+      "received_mass": 0.005194268567224948,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Power Automate"
+    },
+    {
+      "fulfillment_ratio": 0.8989332700128807,
+      "gap": 0.0005842007513706315,
+      "received_mass": 0.005196146069438617,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apache Subversion SVN"
+    },
+    {
+      "fulfillment_ratio": 0.8993392977523659,
+      "gap": 0.0005818537702175384,
+      "received_mass": 0.00519849305059171,
+      "required_weight": 0.005780346820809248,
+      "skill": "Oracle PL/SQL"
+    },
+    {
+      "fulfillment_ratio": 0.899614017227155,
+      "gap": 0.0005802657963748271,
+      "received_mass": 0.005200081024434421,
+      "required_weight": 0.005780346820809248,
+      "skill": "Cisco Webex"
+    },
+    {
+      "fulfillment_ratio": 0.9001480905576451,
+      "gap": 0.0005771786672968491,
+      "received_mass": 0.005203168153512399,
+      "required_weight": 0.005780346820809248,
+      "skill": "Amazon DynamoDB"
+    },
+    {
+      "fulfillment_ratio": 0.900581076385534,
+      "gap": 0.0005746758590431562,
+      "received_mass": 0.005205670961766092,
+      "required_weight": 0.005780346820809248,
+      "skill": "Google Analytics"
+    },
+    {
+      "fulfillment_ratio": 0.901410985883591,
+      "gap": 0.0005698786943145028,
+      "received_mass": 0.0052104681264947455,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apache Spark"
+    },
+    {
+      "fulfillment_ratio": 0.9024159585689511,
+      "gap": 0.0005640696036476817,
+      "received_mass": 0.005216277217161567,
+      "required_weight": 0.005780346820809248,
+      "skill": "C++"
+    },
+    {
+      "fulfillment_ratio": 0.9034299623640388,
+      "gap": 0.0005582083100344574,
+      "received_mass": 0.005222138510774791,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Team Foundation Server"
+    },
+    {
+      "fulfillment_ratio": 0.9050245382886994,
+      "gap": 0.0005489911081578069,
+      "received_mass": 0.005231355712651441,
+      "required_weight": 0.005780346820809248,
+      "skill": "Google Looker Analytics"
+    },
+    {
+      "fulfillment_ratio": 0.9052078594990914,
+      "gap": 0.0005479314479821303,
+      "received_mass": 0.005232415372827118,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft SQL Server"
+    },
+    {
+      "fulfillment_ratio": 0.9054902578259003,
+      "gap": 0.0005462990877115586,
+      "received_mass": 0.00523404773309769,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Power BI"
+    },
+    {
+      "fulfillment_ratio": 0.9064505448680489,
+      "gap": 0.000540748295560411,
+      "received_mass": 0.005239598525248837,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apple iOS"
+    },
+    {
+      "fulfillment_ratio": 0.9064877456348874,
+      "gap": 0.0005405332622260839,
+      "received_mass": 0.005239813558583164,
+      "required_weight": 0.005780346820809248,
+      "skill": "Oracle Java"
+    },
+    {
+      "fulfillment_ratio": 0.9094533679599547,
+      "gap": 0.0005233909366476608,
+      "received_mass": 0.0052569558841615875,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apache Tomcat"
+    },
+    {
+      "fulfillment_ratio": 0.9104741630099378,
+      "gap": 0.0005174903872257929,
+      "received_mass": 0.005262856433583455,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apache Hive"
+    },
+    {
+      "fulfillment_ratio": 0.9107501759780688,
+      "gap": 0.0005158949365429545,
+      "received_mass": 0.005264451884266294,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Windows Server"
+    },
+    {
+      "fulfillment_ratio": 0.9109427589029746,
+      "gap": 0.0005147817404452335,
+      "received_mass": 0.005265565080364015,
+      "required_weight": 0.005780346820809248,
+      "skill": "Amazon Web Services AWS software"
+    },
+    {
+      "fulfillment_ratio": 0.911107032243248,
+      "gap": 0.0005138321835650404,
+      "received_mass": 0.005266514637244208,
+      "required_weight": 0.005780346820809248,
+      "skill": "Oracle Primavera Enterprise Project Portfolio Management"
+    },
+    {
+      "fulfillment_ratio": 0.9116990500807832,
+      "gap": 0.0005104101151399811,
+      "received_mass": 0.005269936705669267,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft PowerPoint"
+    },
+    {
+      "fulfillment_ratio": 0.9125720974098169,
+      "gap": 0.0005053635987871856,
+      "received_mass": 0.005274983222022063,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apache Hadoop"
+    },
+    {
+      "fulfillment_ratio": 0.9129994195738736,
+      "gap": 0.0005028935284747188,
+      "received_mass": 0.0052774532923345295,
+      "required_weight": 0.005780346820809248,
+      "skill": "C#"
+    },
+    {
+      "fulfillment_ratio": 0.9137644136881551,
+      "gap": 0.0004984715971782941,
+      "received_mass": 0.005281875223630954,
+      "required_weight": 0.005780346820809248,
+      "skill": "Puppet"
+    },
+    {
+      "fulfillment_ratio": 0.9141503316107453,
+      "gap": 0.0004962408577413565,
+      "received_mass": 0.005284105963067892,
+      "required_weight": 0.005780346820809248,
+      "skill": "IBM WebSphere MQ"
+    },
+    {
+      "fulfillment_ratio": 0.9148157228794725,
+      "gap": 0.0004923946654365749,
+      "received_mass": 0.005287952155372673,
+      "required_weight": 0.005780346820809248,
+      "skill": "Structured query language SQL"
+    },
+    {
+      "fulfillment_ratio": 0.9160084085096105,
+      "gap": 0.00048550052884618194,
+      "received_mass": 0.005294846291963066,
+      "required_weight": 0.005780346820809248,
+      "skill": "TypeScript"
+    },
+    {
+      "fulfillment_ratio": 0.9165607127050959,
+      "gap": 0.0004823080190456885,
+      "received_mass": 0.00529803880176356,
+      "required_weight": 0.005780346820809248,
+      "skill": "Transact-SQL"
+    },
+    {
+      "fulfillment_ratio": 0.9184240207093662,
+      "gap": 0.00047153745254701566,
+      "received_mass": 0.005308809368262233,
+      "required_weight": 0.005780346820809248,
+      "skill": "Node.js"
+    },
+    {
+      "fulfillment_ratio": 0.9190775557718026,
+      "gap": 0.0004677597932265746,
+      "received_mass": 0.005312587027582674,
+      "required_weight": 0.005780346820809248,
+      "skill": "Oracle Java 2 Platform Enterprise Edition J2EE"
+    },
+    {
+      "fulfillment_ratio": 0.9191485963771461,
+      "gap": 0.00046734915388932895,
+      "received_mass": 0.005312997666919919,
+      "required_weight": 0.005780346820809248,
+      "skill": "Google Android"
+    },
+    {
+      "fulfillment_ratio": 0.9192335297634499,
+      "gap": 0.00046685820945982764,
+      "received_mass": 0.005313488611349421,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apache Maven"
+    },
+    {
+      "fulfillment_ratio": 0.9202339251083924,
+      "gap": 0.0004610755774081361,
+      "received_mass": 0.005319271243401112,
+      "required_weight": 0.005780346820809248,
+      "skill": "IBM DB2"
+    },
+    {
+      "fulfillment_ratio": 0.9203111087933928,
+      "gap": 0.00046062942893992584,
+      "received_mass": 0.005319717391869322,
+      "required_weight": 0.005780346820809248,
+      "skill": "Spring Framework"
+    },
+    {
+      "fulfillment_ratio": 0.9204999198639271,
+      "gap": 0.00045953803546862956,
+      "received_mass": 0.005320808785340619,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft .NET Framework"
+    },
+    {
+      "fulfillment_ratio": 0.9214799915734412,
+      "gap": 0.00045387288107837445,
+      "received_mass": 0.005326473939730874,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apple macOS"
+    },
+    {
+      "fulfillment_ratio": 0.9220792274155123,
+      "gap": 0.000450409090083744,
+      "received_mass": 0.005329937730725504,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Power Platform software"
+    },
+    {
+      "fulfillment_ratio": 0.923016991466393,
+      "gap": 0.00044498848863356623,
+      "received_mass": 0.005335358332175682,
+      "required_weight": 0.005780346820809248,
+      "skill": "Oracle Cloud software"
+    },
+    {
+      "fulfillment_ratio": 0.9240933295029884,
+      "gap": 0.0004387668814856164,
+      "received_mass": 0.005341579939323632,
+      "required_weight": 0.005780346820809248,
+      "skill": "JavaScript"
+    },
+    {
+      "fulfillment_ratio": 0.9253488108428467,
+      "gap": 0.0004315097639141811,
+      "received_mass": 0.005348837056895067,
+      "required_weight": 0.005780346820809248,
+      "skill": "Google Angular"
+    },
+    {
+      "fulfillment_ratio": 0.9256297245792837,
+      "gap": 0.00042988598509084534,
+      "received_mass": 0.005350460835718403,
+      "required_weight": 0.005780346820809248,
+      "skill": "Swift"
+    },
+    {
+      "fulfillment_ratio": 0.9269724769343531,
+      "gap": 0.00042212441078408585,
+      "received_mass": 0.005358222410025162,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apache Cassandra"
+    },
+    {
+      "fulfillment_ratio": 0.9276297521739286,
+      "gap": 0.0004183251319426094,
+      "received_mass": 0.005362021688866639,
+      "required_weight": 0.005780346820809248,
+      "skill": "Linux"
+    },
+    {
+      "fulfillment_ratio": 0.9284016962132409,
+      "gap": 0.00041386302766912783,
+      "received_mass": 0.0053664837931401204,
+      "required_weight": 0.005780346820809248,
+      "skill": "Zoom"
+    },
+    {
+      "fulfillment_ratio": 0.928811188979342,
+      "gap": 0.00041149601746045053,
+      "received_mass": 0.005368850803348798,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Active Server Pages ASP"
+    },
+    {
+      "fulfillment_ratio": 0.9288866862636519,
+      "gap": 0.0004110596169731107,
+      "received_mass": 0.005369287203836138,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Teams"
+    },
+    {
+      "fulfillment_ratio": 0.928903752377617,
+      "gap": 0.00041096096891550873,
+      "received_mass": 0.0053693858518937395,
+      "required_weight": 0.005780346820809248,
+      "skill": "SAP ERP"
+    },
+    {
+      "fulfillment_ratio": 0.9299185807703065,
+      "gap": 0.0004050949088421586,
+      "received_mass": 0.00537525191196709,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Visual Basic for Applications VBA"
+    },
+    {
+      "fulfillment_ratio": 0.9301027988827965,
+      "gap": 0.00040403006426129214,
+      "received_mass": 0.005376316756547956,
+      "required_weight": 0.005780346820809248,
+      "skill": "Oracle Database"
+    },
+    {
+      "fulfillment_ratio": 0.9307402608647368,
+      "gap": 0.0004003453129205964,
+      "received_mass": 0.005380001507888652,
+      "required_weight": 0.005780346820809248,
+      "skill": "Cascading style sheets CSS"
+    },
+    {
+      "fulfillment_ratio": 0.9321905502169306,
+      "gap": 0.00039196213747438955,
+      "received_mass": 0.005388384683334859,
+      "required_weight": 0.005780346820809248,
+      "skill": "Bootstrap"
+    },
+    {
+      "fulfillment_ratio": 0.9325019739698048,
+      "gap": 0.00039016200017453866,
+      "received_mass": 0.00539018482063471,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apache Kafka"
+    },
+    {
+      "fulfillment_ratio": 0.9325056214917332,
+      "gap": 0.0003901409162327561,
+      "received_mass": 0.005390205904576492,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Visual Basic"
+    },
+    {
+      "fulfillment_ratio": 0.9329205813389259,
+      "gap": 0.00038774230439927223,
+      "received_mass": 0.005392604516409976,
+      "required_weight": 0.005780346820809248,
+      "skill": "JavaScript Object Notation JSON"
+    },
+    {
+      "fulfillment_ratio": 0.9342242094155381,
+      "gap": 0.0003802068819911096,
+      "received_mass": 0.005400139938818139,
+      "required_weight": 0.005780346820809248,
+      "skill": "NoSQL"
+    },
+    {
+      "fulfillment_ratio": 0.9355035082308312,
+      "gap": 0.00037281209115126463,
+      "received_mass": 0.005407534729657984,
+      "required_weight": 0.005780346820809248,
+      "skill": "Alteryx software"
+    },
+    {
+      "fulfillment_ratio": 0.9364962822565086,
+      "gap": 0.0003670735129681583,
+      "received_mass": 0.00541327330784109,
+      "required_weight": 0.005780346820809248,
+      "skill": "SAP software"
+    },
+    {
+      "fulfillment_ratio": 0.9365997830204319,
+      "gap": 0.0003664752426564633,
+      "received_mass": 0.005413871578152785,
+      "required_weight": 0.005780346820809248,
+      "skill": "Ansible software"
+    },
+    {
+      "fulfillment_ratio": 0.9381325519740177,
+      "gap": 0.000357615306508568,
+      "received_mass": 0.00542273151430068,
+      "required_weight": 0.005780346820809248,
+      "skill": "Vue.js"
+    },
+    {
+      "fulfillment_ratio": 0.9381547887117688,
+      "gap": 0.0003574867704522035,
+      "received_mass": 0.005422860050357045,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Active Directory"
+    },
+    {
+      "fulfillment_ratio": 0.9385831120732921,
+      "gap": 0.0003550109128711435,
+      "received_mass": 0.005425335907938105,
+      "required_weight": 0.005780346820809248,
+      "skill": "MySQL"
+    },
+    {
+      "fulfillment_ratio": 0.93958537925291,
+      "gap": 0.0003492174609658382,
+      "received_mass": 0.00543112935984341,
+      "required_weight": 0.005780346820809248,
+      "skill": "ESRI ArcGIS software"
+    },
+    {
+      "fulfillment_ratio": 0.9401165393378407,
+      "gap": 0.0003461471714575684,
+      "received_mass": 0.00543419964935168,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft ASP.NET"
+    },
+    {
+      "fulfillment_ratio": 0.9406430016149417,
+      "gap": 0.00034310403690785123,
+      "received_mass": 0.005437242783901397,
+      "required_weight": 0.005780346820809248,
+      "skill": "PostgreSQL"
+    },
+    {
+      "fulfillment_ratio": 0.9408502717015347,
+      "gap": 0.0003419059439217645,
+      "received_mass": 0.005438440876887484,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft SharePoint"
+    },
+    {
+      "fulfillment_ratio": 0.9410510970008414,
+      "gap": 0.00034074510404137875,
+      "received_mass": 0.0054396017167678695,
+      "required_weight": 0.005780346820809248,
+      "skill": "Redis"
+    },
+    {
+      "fulfillment_ratio": 0.9414987966061759,
+      "gap": 0.0003381572450510068,
+      "received_mass": 0.0054421895757582415,
+      "required_weight": 0.005780346820809248,
+      "skill": "Grafana Labs Grafana Cloud"
+    },
+    {
+      "fulfillment_ratio": 0.9416119324418315,
+      "gap": 0.0003375032806830552,
+      "received_mass": 0.005442843540126193,
+      "required_weight": 0.005780346820809248,
+      "skill": "Atlassian Bitbucket"
+    },
+    {
+      "fulfillment_ratio": 0.9431537253037451,
+      "gap": 0.00032859118321534615,
+      "received_mass": 0.005451755637593902,
+      "required_weight": 0.005780346820809248,
+      "skill": "Scala"
+    },
+    {
+      "fulfillment_ratio": 0.9438441989907362,
+      "gap": 0.00032460000583389454,
+      "received_mass": 0.005455746814975354,
+      "required_weight": 0.005780346820809248,
+      "skill": "Jenkins CI"
+    },
+    {
+      "fulfillment_ratio": 0.9439655014470653,
+      "gap": 0.00032389883556609676,
+      "received_mass": 0.0054564479852431515,
+      "required_weight": 0.005780346820809248,
+      "skill": "Hypertext markup language HTML"
+    },
+    {
+      "fulfillment_ratio": 0.9439846939777861,
+      "gap": 0.00032378789608216146,
+      "received_mass": 0.005456558924727087,
+      "required_weight": 0.005780346820809248,
+      "skill": "Hibernate ORM"
+    },
+    {
+      "fulfillment_ratio": 0.9441190199323604,
+      "gap": 0.0003230114454776858,
+      "received_mass": 0.0054573353753315625,
+      "required_weight": 0.005780346820809248,
+      "skill": "Workday software"
+    },
+    {
+      "fulfillment_ratio": 0.9442234948722005,
+      "gap": 0.00032240754409132693,
+      "received_mass": 0.005457939276717921,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft PowerShell"
+    },
+    {
+      "fulfillment_ratio": 0.9451997001349874,
+      "gap": 0.0003167647391041188,
+      "received_mass": 0.0054635820817051295,
+      "required_weight": 0.005780346820809248,
+      "skill": "Oracle PeopleSoft"
+    },
+    {
+      "fulfillment_ratio": 0.9463039174539479,
+      "gap": 0.00031038198003498305,
+      "received_mass": 0.005469964840774265,
+      "required_weight": 0.005780346820809248,
+      "skill": "Amazon Web Services AWS CloudFormation"
+    },
+    {
+      "fulfillment_ratio": 0.9482657250745344,
+      "gap": 0.00029904205159228623,
+      "received_mass": 0.005481304769216962,
+      "required_weight": 0.005780346820809248,
+      "skill": "WordPress"
+    },
+    {
+      "fulfillment_ratio": 0.9524728489504231,
+      "gap": 0.00027472341647154317,
+      "received_mass": 0.005505623404337705,
+      "required_weight": 0.005780346820809248,
+      "skill": "Perl"
+    },
+    {
+      "fulfillment_ratio": 0.9538646721782351,
+      "gap": 0.000266678195501531,
+      "received_mass": 0.005513668625307717,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Office software"
+    },
+    {
+      "fulfillment_ratio": 0.9558884469572061,
+      "gap": 0.00025498007539187257,
+      "received_mass": 0.005525366745417376,
+      "required_weight": 0.005780346820809248,
+      "skill": "Trimble SketchUp Pro"
+    },
+    {
+      "fulfillment_ratio": 0.9570499553136166,
+      "gap": 0.00024826615425655157,
+      "received_mass": 0.005532080666552697,
+      "required_weight": 0.005780346820809248,
+      "skill": "Extensible markup language XML"
+    },
+    {
+      "fulfillment_ratio": 0.9573879666959323,
+      "gap": 0.0002463123312373859,
+      "received_mass": 0.005534034489571862,
+      "required_weight": 0.005780346820809248,
+      "skill": "JUnit"
+    },
+    {
+      "fulfillment_ratio": 0.9574139293771472,
+      "gap": 0.00024616225793556556,
+      "received_mass": 0.005534184562873683,
+      "required_weight": 0.005780346820809248,
+      "skill": "Teradata Database"
+    },
+    {
+      "fulfillment_ratio": 0.9581935081425749,
+      "gap": 0.000241656022297255,
+      "received_mass": 0.005538690798511993,
+      "required_weight": 0.005780346820809248,
+      "skill": "UNIX"
+    },
+    {
+      "fulfillment_ratio": 0.9593977462108857,
+      "gap": 0.00023469510860759692,
+      "received_mass": 0.005545651712201651,
+      "required_weight": 0.005780346820809248,
+      "skill": "ServiceNow"
+    },
+    {
+      "fulfillment_ratio": 0.959582077387949,
+      "gap": 0.00023362961047428306,
+      "received_mass": 0.005546717210334965,
+      "required_weight": 0.005780346820809248,
+      "skill": "AJAX"
+    },
+    {
+      "fulfillment_ratio": 0.9604629400591483,
+      "gap": 0.0002285379187332466,
+      "received_mass": 0.005551808902076002,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Visual Studio"
+    },
+    {
+      "fulfillment_ratio": 0.960775514480927,
+      "gap": 0.00022673113016805167,
+      "received_mass": 0.005553615690641197,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Windows"
+    },
+    {
+      "fulfillment_ratio": 0.96098211853062,
+      "gap": 0.00022553688710624277,
+      "received_mass": 0.0055548099337030055,
+      "required_weight": 0.005780346820809248,
+      "skill": "Informatica software"
+    },
+    {
+      "fulfillment_ratio": 0.9618248972031932,
+      "gap": 0.00022066533408558828,
+      "received_mass": 0.00555968148672366,
+      "required_weight": 0.005780346820809248,
+      "skill": "React"
+    },
+    {
+      "fulfillment_ratio": 0.9619812721091512,
+      "gap": 0.00021976143289507977,
+      "received_mass": 0.0055605853879141685,
+      "required_weight": 0.005780346820809248,
+      "skill": "GitHub"
+    },
+    {
+      "fulfillment_ratio": 0.9631292959184794,
+      "gap": 0.00021312545711861617,
+      "received_mass": 0.005567221363690632,
+      "required_weight": 0.005780346820809248,
+      "skill": "Git"
+    },
+    {
+      "fulfillment_ratio": 0.9634476843680204,
+      "gap": 0.0002112850614565294,
+      "received_mass": 0.005569061759352719,
+      "required_weight": 0.005780346820809248,
+      "skill": "Slack"
+    },
+    {
+      "fulfillment_ratio": 0.9638651931638758,
+      "gap": 0.00020887171581574718,
+      "received_mass": 0.005571475104993501,
+      "required_weight": 0.005780346820809248,
+      "skill": "Figma"
+    },
+    {
+      "fulfillment_ratio": 0.9678614691211244,
+      "gap": 0.00018577185479118873,
+      "received_mass": 0.0055945749660180595,
+      "required_weight": 0.005780346820809248,
+      "skill": "C"
+    },
+    {
+      "fulfillment_ratio": 0.9683093955599195,
+      "gap": 0.0001831826846247428,
+      "received_mass": 0.0055971641361845055,
+      "required_weight": 0.005780346820809248,
+      "skill": "Shell script"
+    },
+    {
+      "fulfillment_ratio": 0.9700179568874366,
+      "gap": 0.0001733066075870716,
+      "received_mass": 0.005607040213222177,
+      "required_weight": 0.005780346820809248,
+      "skill": "UNIX Shell"
+    },
+    {
+      "fulfillment_ratio": 0.9702701048962052,
+      "gap": 0.00017184910464621266,
+      "received_mass": 0.005608497716163036,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Azure software"
+    },
+    {
+      "fulfillment_ratio": 0.9708580961707409,
+      "gap": 0.0001684503111517863,
+      "received_mass": 0.005611896509657462,
+      "required_weight": 0.005780346820809248,
+      "skill": "Google Docs"
+    },
+    {
+      "fulfillment_ratio": 0.9714281532013458,
+      "gap": 0.00016515518380724997,
+      "received_mass": 0.005615191637001998,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Project"
+    },
+    {
+      "fulfillment_ratio": 0.9716105189004107,
+      "gap": 0.00016410104681843524,
+      "received_mass": 0.005616245773990813,
+      "required_weight": 0.005780346820809248,
+      "skill": "R"
+    },
+    {
+      "fulfillment_ratio": 0.9794085369952912,
+      "gap": 0.00011902579771507979,
+      "received_mass": 0.0056613210230941685,
+      "required_weight": 0.005780346820809248,
+      "skill": "IBM SPSS Statistics"
+    },
+    {
+      "fulfillment_ratio": 0.9804935032545689,
+      "gap": 0.00011275431644757871,
+      "received_mass": 0.0056675925043616696,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Access"
+    },
+    {
+      "fulfillment_ratio": 0.9805483016429322,
+      "gap": 0.00011243756275761737,
+      "received_mass": 0.005667909258051631,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Word"
+    },
+    {
+      "fulfillment_ratio": 0.9820066073687033,
+      "gap": 0.00010400804989188842,
+      "received_mass": 0.00567633877091736,
+      "required_weight": 0.005780346820809248,
+      "skill": "Ruby"
+    },
+    {
+      "fulfillment_ratio": 0.983009997796513,
+      "gap": 9.820810522246856e-05,
+      "received_mass": 0.00568213871558678,
+      "required_weight": 0.005780346820809248,
+      "skill": "TensorFlow"
+    },
+    {
+      "fulfillment_ratio": 0.9838964768526259,
+      "gap": 9.308394882875156e-05,
+      "received_mass": 0.005687262871980497,
+      "required_weight": 0.005780346820809248,
+      "skill": "MongoDB"
+    },
+    {
+      "fulfillment_ratio": 0.9866741626603259,
+      "gap": 7.70279615010059e-05,
+      "received_mass": 0.005703318859308242,
+      "required_weight": 0.005780346820809248,
+      "skill": "GraphQL"
+    },
+    {
+      "fulfillment_ratio": 0.9868750926584468,
+      "gap": 7.5866516425163e-05,
+      "received_mass": 0.005704480304384085,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Outlook"
+    },
+    {
+      "fulfillment_ratio": 0.9870964534742446,
+      "gap": 7.458697413731483e-05,
+      "received_mass": 0.0057057598466719334,
+      "required_weight": 0.005780346820809248,
+      "skill": "Atlassian Confluence"
+    },
+    {
+      "fulfillment_ratio": 0.9872657930836541,
+      "gap": 7.360813246442676e-05,
+      "received_mass": 0.0057067386883448215,
+      "required_weight": 0.005780346820809248,
+      "skill": "PHP"
+    },
+    {
+      "fulfillment_ratio": 0.9890093300428784,
+      "gap": 6.352988414521157e-05,
+      "received_mass": 0.005716816936664037,
+      "required_weight": 0.005780346820809248,
+      "skill": "The MathWorks MATLAB"
+    },
+    {
+      "fulfillment_ratio": 0.9905372026128655,
+      "gap": 5.4698250792684956e-05,
+      "received_mass": 0.005725648570016563,
+      "required_weight": 0.005780346820809248,
+      "skill": "Bash"
+    },
+    {
+      "fulfillment_ratio": 1.0646694697118444,
+      "gap": 0.0,
+      "received_mass": 0.006154158784461528,
+      "required_weight": 0.005780346820809248,
+      "skill": "Adobe Acrobat"
+    },
+    {
+      "fulfillment_ratio": 1.0367648707202135,
+      "gap": 0.0,
+      "received_mass": 0.005992860524394297,
+      "required_weight": 0.005780346820809248,
+      "skill": "Adobe After Effects"
+    },
+    {
+      "fulfillment_ratio": 1.0516935958241993,
+      "gap": 0.0,
+      "received_mass": 0.006079153733087856,
+      "required_weight": 0.005780346820809248,
+      "skill": "Adobe Creative Cloud software"
+    },
+    {
+      "fulfillment_ratio": 1.0753578349078512,
+      "gap": 0.0,
+      "received_mass": 0.006215941242241914,
+      "required_weight": 0.005780346820809248,
+      "skill": "Adobe Illustrator"
+    },
+    {
+      "fulfillment_ratio": 1.0784392889890702,
+      "gap": 0.0,
+      "received_mass": 0.0062337531155437585,
+      "required_weight": 0.005780346820809248,
+      "skill": "Adobe InDesign"
+    },
+    {
+      "fulfillment_ratio": 1.171781893038734,
+      "gap": 0.0,
+      "received_mass": 0.006773305740108288,
+      "required_weight": 0.005780346820809248,
+      "skill": "Adobe Photoshop"
+    },
+    {
+      "fulfillment_ratio": 1.0136872431517108,
+      "gap": 0.0,
+      "received_mass": 0.005859463833246883,
+      "required_weight": 0.005780346820809248,
+      "skill": "Atlassian JIRA"
+    },
+    {
+      "fulfillment_ratio": 1.1725309447680616,
+      "gap": 0.0,
+      "received_mass": 0.006777635518890529,
+      "required_weight": 0.005780346820809248,
+      "skill": "Django"
+    },
+    {
+      "fulfillment_ratio": 1.004298336871948,
+      "gap": 0.0,
+      "received_mass": 0.00580519269868178,
+      "required_weight": 0.005780346820809248,
+      "skill": "Go"
+    },
+    {
+      "fulfillment_ratio": 1.0069135512271896,
+      "gap": 0.0,
+      "received_mass": 0.005820309544665836,
+      "required_weight": 0.005780346820809248,
+      "skill": "Google Sheets"
+    },
+    {
+      "fulfillment_ratio": 1.0896255971933193,
+      "gap": 0.0,
+      "received_mass": 0.006298413856608782,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Excel"
+    },
+    {
+      "fulfillment_ratio": 1.0402712595091042,
+      "gap": 0.0,
+      "received_mass": 0.006013128667682682,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Visio"
+    },
+    {
+      "fulfillment_ratio": 1.253043173618971,
+      "gap": 0.0,
+      "received_mass": 0.00724302412496515,
+      "required_weight": 0.005780346820809248,
+      "skill": "Python"
+    },
+    {
+      "fulfillment_ratio": 1.0160707948393026,
+      "gap": 0.0,
+      "received_mass": 0.005873241588666489,
+      "required_weight": 0.005780346820809248,
+      "skill": "PyTorch"
+    },
+    {
+      "fulfillment_ratio": 1.0226056988798122,
+      "gap": 0.0,
+      "received_mass": 0.005911015600461342,
+      "required_weight": 0.005780346820809248,
+      "skill": "SAS"
+    }
+  ],
+  "transport_diagnostics": {
+    "converged": true,
+    "final_residual": 9.970187034715684e-09,
+    "iterations_run": 401
+  },
+  "uncapped_avg_fulfillment": 0.9260118044047366
+}

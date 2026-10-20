@@ -21,11 +21,15 @@
 
 from unittest.mock import Mock, patch
 
+import requests
+
 from app.services.github_client import (
+    GitHubFetchError,
     clean_markdown_for_extraction,
     fetch_github_skill_text,
     fetch_repo_readme,
     fetch_user_repos,
+    normalize_github_username,
 )
 from app.services.skill_extractor import extract_skills_with_skillner
 
@@ -117,28 +121,100 @@ def test_fork_filtering() -> None:
     print()
 
 
-def test_fetch_failure_returns_empty_not_raise() -> None:
+def _http_error(status_code: int, headers: dict | None = None) -> requests.HTTPError:
+    response = Mock()
+    response.status_code = status_code
+    response.headers = headers or {}
+    response.text = ""
+    return requests.HTTPError(f"HTTP {status_code}", response=response)
+
+
+def test_fetch_failure_raises_typed_error() -> None:
     print("=" * 70)
-    print("UNIT TEST: network/HTTP failures fail soft (return [] / \"\"), not raise")
+    print("UNIT TEST: real fetch failures raise a typed GitHubFetchError, not")
+    print("           a swallowed empty return (the Step 12 silent-failure fix)")
     print("=" * 70)
 
-    import requests
+    cases = [
+        ("network error", requests.ConnectionError("boom"), "network"),
+        ("timeout", requests.Timeout("slow"), "timeout"),
+        ("bad username (404)", _http_error(404), "not_found"),
+        ("rate limit (403 + X-RateLimit-Remaining: 0)",
+         _http_error(403, {"X-RateLimit-Remaining": "0"}), "rate_limit"),
+        ("bad token (401)", _http_error(401), "auth"),
+    ]
 
-    with patch("app.services.github_client.requests.get", side_effect=requests.ConnectionError("boom")):
-        repos = fetch_user_repos("fake-user")
+    all_ok = True
+    for label, side_effect, expected_kind in cases:
+        with patch("app.services.github_client.requests.get", side_effect=side_effect):
+            try:
+                fetch_user_repos("fake-user")
+            except GitHubFetchError as exc:
+                ok = exc.kind == expected_kind
+                print(f"  {label}: raised GitHubFetchError(kind={exc.kind!r}) "
+                      f"-> {'PASSED' if ok else f'FAIL (expected {expected_kind!r})'}")
+                print(f"     message: {exc}")
+                all_ok = all_ok and ok
+            else:
+                print(f"  {label}: FAIL -- no exception raised")
+                all_ok = False
+
+    # 404 on a README specifically is NOT an error -- it just means "no README".
+    with patch("app.services.github_client.requests.get", side_effect=_http_error(404)):
         readme = fetch_repo_readme("fake-owner", "fake-repo")
+    readme_ok = readme == ""
+    print(f"  README 404 -> {readme!r} "
+          f"-> {'PASSED (empty, not an error)' if readme_ok else 'FAIL'}")
 
-    ok = repos == [] and readme == ""
-    print(f"fetch_user_repos() on failure: {repos!r}")
-    print(f"fetch_repo_readme() on failure: {readme!r}")
-    print("  -> PASSED" if ok else "  -> FAIL: expected [] and \"\" respectively")
+    # ...but a rate-limited README call IS a real error.
+    with patch("app.services.github_client.requests.get",
+               side_effect=_http_error(403, {"X-RateLimit-Remaining": "0"})):
+        try:
+            fetch_repo_readme("fake-owner", "fake-repo")
+        except GitHubFetchError as exc:
+            readme_rl_ok = exc.kind == "rate_limit"
+        else:
+            readme_rl_ok = False
+    print(f"  README rate-limit -> raises rate_limit "
+          f"-> {'PASSED' if readme_rl_ok else 'FAIL'}")
+
+    all_ok = all_ok and readme_ok and readme_rl_ok
+    print("  -> ALL PASSED" if all_ok else "  -> SOME CHECKS FAILED")
+    print()
+
+
+def test_normalize_github_username() -> None:
+    print("=" * 70)
+    print("UNIT TEST: normalize_github_username() strips pasted URLs / @ / paths")
+    print("=" * 70)
+
+    cases = {
+        "octocat": "octocat",
+        "  octocat  ": "octocat",
+        "@octocat": "octocat",
+        "https://github.com/octocat": "octocat",
+        "http://github.com/octocat/": "octocat",
+        "https://www.github.com/octocat?tab=repositories": "octocat",
+        "github.com/octocat/some-repo": "octocat",
+        "": None,
+        "   ": None,
+        None: None,
+    }
+    all_ok = True
+    for raw, expected in cases.items():
+        got = normalize_github_username(raw)
+        ok = got == expected
+        all_ok = all_ok and ok
+        print(f"  {raw!r:->55} -> {got!r}  {'OK' if ok else f'FAIL (want {expected!r})'}")
+    print("  -> ALL PASSED" if all_ok else "  -> SOME CHECKS FAILED")
     print()
 
 
 def run_unit_tests() -> None:
     test_clean_markdown_removes_confirmed_noise_sources()
     test_fork_filtering()
-    test_fetch_failure_returns_empty_not_raise()
+    test_fetch_failure_raises_typed_error()
+    test_normalize_github_username()
 
 
 def run_live_integration_test() -> None:
@@ -160,11 +236,11 @@ def run_live_integration_test() -> None:
 
     any_signal = any(text.strip() for text in text_by_signal.values())
     if not any_signal:
-        print("\n  -> NOTE: no signal returned at all -- either octocat has no "
-              "non-fork repos with content right now, or the request failed "
-              "silently (fetch_user_repos()/fetch_repo_readme() fail soft by "
-              "design). Not necessarily a bug -- re-run with more logging if "
-              "this is unexpected.")
+        print("\n  -> NOTE: no signal returned at all -- octocat has no non-fork "
+              "repos with usable name/language/README content right now. A real "
+              "fetch failure would have raised GitHubFetchError and hit the "
+              "SKIPPED branch above, so this is an empty result, not a swallowed "
+              "error.")
         return
 
     matches = extract_skills_with_skillner(

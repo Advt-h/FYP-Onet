@@ -119,22 +119,25 @@ class UserProfileMemory(Base):
 
 
 class UserMetadata(Base):
+    """Derived data only: caches of things computed from a resume, a GitHub
+    account, or the scorer. Nothing a user types belongs here.
+
+    This table used to carry its own copy of the Profile & Resume Setup form
+    fields -- name, education, experience_years, career_goal, preferred_roles,
+    preferred_location -- alongside UserProfile's. One request wrote both, in
+    two separate commits, with preferred_roles stored as a JSON list on one
+    and a comma-joined string on the other, and nothing declaring which was
+    authoritative. UserProfile now owns every user-entered field; see
+    migration 0002.
+
+    Every column here can be thrown away and recomputed. That is the rule that
+    decides whether something belongs in this table.
+    """
+
     __tablename__ = "user_metadata"
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True, index=True)
-
-    # Profile & Resume Setup form fields
-    name = Column(String, nullable=True)
-    education = Column(String, nullable=True)
-    experience_years = Column(Float, nullable=True)
-    career_goal = Column(Text, nullable=True)
-    preferred_roles = Column(String, nullable=True)
-    preferred_location = Column(String, nullable=True)
-    # Manually-typed, same category as education/career_goal above -- just
-    # the username, not resume/GitHub-derived data itself (that's
-    # extracted_github_skills below). See save_profile_fields().
-    github_username = Column(String, nullable=True)
 
     # Resume/skills cache
     resume_hash = Column(String, nullable=True)
@@ -151,9 +154,8 @@ class UserMetadata(Base):
     # date_end, raw_text} dicts, not a richer structured shape -- see
     # EducationEntry's own comment (resume_profile.py) and NOTES.md's Step 3
     # section for why institution/degree aren't separately parsed fields.
-    # Unlike education above (a manually-typed profile-form field, unrelated
-    # to resume parsing), this is resume-derived -- see save_profile_fields()
-    # vs. save_extracted_education() in user_metadata_service.py.
+    # Distinct from UserProfile.education, which is a manually-typed form
+    # field and has nothing to do with resume parsing.
     extracted_education = Column(JSON, nullable=True)
 
     # GitHub-derived skills cache. Deliberately its OWN raw cache, separate
@@ -167,7 +169,23 @@ class UserMetadata(Base):
     # NULL = never fetched, [] = fetched and nothing extracted -- same
     # nullable-JSON convention as extracted_skills.
     extracted_github_skills = Column(JSON, nullable=True)
+    # The username the cached data above was actually fetched under -- NOT the
+    # one the user wants used, which is UserProfile.github_username. The two
+    # differ exactly when a user has changed their username since the last
+    # fetch, which is what needs_github_refetch() compares to decide whether
+    # the cache still applies. Previously both columns were called
+    # github_username, and telling them apart needed a paragraph of comments
+    # in three files; renamed in migration 0002.
+    github_fetched_username = Column(String, nullable=True)
     github_data_fetched_at = Column(DateTime(timezone=True), nullable=True)
+    # Outcome of the last GitHub fetch: "success" | "failed" | NULL (never
+    # fetched). Distinct from extracted_github_skills being [] -- a failed
+    # fetch (rate limit, bad username, network error) also persists [] here,
+    # and without this flag needs_github_refetch() couldn't tell that empty
+    # list apart from a genuine "user has no extractable GitHub skills" and
+    # would serve the failure as a valid 24h cache entry. Only "success"
+    # counts as a real cache hit; "failed"/NULL always force a retry.
+    github_fetch_status = Column(String, nullable=True)
 
     # OTT cache
     ott_results = Column(JSON, nullable=True)

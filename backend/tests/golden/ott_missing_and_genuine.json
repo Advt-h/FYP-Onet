@@ -1,0 +1,424 @@
+{
+  "genuine_matches": [
+    {
+      "skill": "Adobe Photoshop",
+      "top_contributor": "Adobe Photoshop",
+      "top_cost": -7.947285970052083e-08,
+      "top_share": 0.9999940083699645
+    },
+    {
+      "skill": "Django",
+      "top_contributor": "Django",
+      "top_cost": 0.0,
+      "top_share": 0.9991356339413632
+    },
+    {
+      "skill": "Python",
+      "top_contributor": "Python",
+      "top_cost": 0.0,
+      "top_share": 0.999999009675099
+    }
+  ],
+  "missing_skills": [
+    {
+      "cost": 0.7447090148925781,
+      "fulfillment_ratio": 0.6092433873310479,
+      "gap": 0.002258708743751168,
+      "received_mass": 0.00352163807705808,
+      "required_weight": 0.005780346820809248,
+      "skill": "Blackbaud The Raiser's Edge"
+    },
+    {
+      "cost": 0.49956464767456055,
+      "fulfillment_ratio": 0.718794903487113,
+      "gap": 0.0016254629856236246,
+      "received_mass": 0.004154883835185624,
+      "required_weight": 0.005780346820809248,
+      "skill": "Firewall software"
+    },
+    {
+      "cost": 0.5667559504508972,
+      "fulfillment_ratio": 0.7205425980070364,
+      "gap": 0.0016153607051616397,
+      "received_mass": 0.0041649861156476085,
+      "required_weight": 0.005780346820809248,
+      "skill": "Verilog"
+    },
+    {
+      "cost": 0.4976036548614502,
+      "fulfillment_ratio": 0.7216892061330539,
+      "gap": 0.0016087329125256998,
+      "received_mass": 0.004171613908283548,
+      "required_weight": 0.005780346820809248,
+      "skill": "Magellan Firmware"
+    },
+    {
+      "cost": 0.4667876362800598,
+      "fulfillment_ratio": 0.7448291074661525,
+      "gap": 0.0014749762574210838,
+      "received_mass": 0.0043053705633881644,
+      "required_weight": 0.005780346820809248,
+      "skill": "Embedded systems development software"
+    },
+    {
+      "cost": 0.463476300239563,
+      "fulfillment_ratio": 0.7459814994566786,
+      "gap": 0.0014683150320423206,
+      "received_mass": 0.004312031788766928,
+      "required_weight": 0.005780346820809248,
+      "skill": "Simulation program with integrated circuit emphasis SPICE"
+    },
+    {
+      "cost": 0.5168020725250244,
+      "fulfillment_ratio": 0.7593911962914969,
+      "gap": 0.0013908023335751623,
+      "received_mass": 0.004389544487234086,
+      "required_weight": 0.005780346820809248,
+      "skill": "Snowflake"
+    },
+    {
+      "cost": 0.4122224450111389,
+      "fulfillment_ratio": 0.7708082885665337,
+      "gap": 0.0013248075805402677,
+      "received_mass": 0.004455539240268981,
+      "required_weight": 0.005780346820809248,
+      "skill": "Version control software"
+    },
+    {
+      "cost": 0.49727195501327515,
+      "fulfillment_ratio": 0.7753884388153008,
+      "gap": 0.0012983327236109777,
+      "received_mass": 0.004482014097198271,
+      "required_weight": 0.005780346820809248,
+      "skill": "National Instruments LabVIEW"
+    },
+    {
+      "cost": 0.4198434352874756,
+      "fulfillment_ratio": 0.7856217631077296,
+      "gap": 0.0012391805600709275,
+      "received_mass": 0.004541166260738321,
+      "required_weight": 0.005780346820809248,
+      "skill": "Software development tools"
+    },
+    {
+      "cost": 0.42916691303253174,
+      "fulfillment_ratio": 0.788690955331519,
+      "gap": 0.0012214395645576935,
+      "received_mass": 0.004558907256251555,
+      "required_weight": 0.005780346820809248,
+      "skill": "Single sign-on SSO"
+    },
+    {
+      "cost": 0.42300981283187866,
+      "fulfillment_ratio": 0.7918131480219824,
+      "gap": 0.0012033922079654194,
+      "received_mass": 0.004576954612843829,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Internet Information Services (IIS)"
+    },
+    {
+      "cost": 0.3707767128944397,
+      "fulfillment_ratio": 0.8062431294351446,
+      "gap": 0.0011199819107795108,
+      "received_mass": 0.0046603649100297375,
+      "required_weight": 0.005780346820809248,
+      "skill": "Enterprise application integration EAI software"
+    },
+    {
+      "cost": 0.3865358233451843,
+      "fulfillment_ratio": 0.8125798329446039,
+      "gap": 0.001083353566794197,
+      "received_mass": 0.004696993254015051,
+      "required_weight": 0.005780346820809248,
+      "skill": "Web server software"
+    },
+    {
+      "cost": 0.446857213973999,
+      "fulfillment_ratio": 0.818955433872354,
+      "gap": 0.0010465003822407283,
+      "received_mass": 0.00473384643856852,
+      "required_weight": 0.005780346820809248,
+      "skill": "Tableau"
+    },
+    {
+      "cost": 0.38421201705932617,
+      "fulfillment_ratio": 0.823988004551538,
+      "gap": 0.001017410378314809,
+      "received_mass": 0.004762936442494439,
+      "required_weight": 0.005780346820809248,
+      "skill": "IBM Terraform"
+    },
+    {
+      "cost": 0.4274383783340454,
+      "fulfillment_ratio": 0.8264111160978329,
+      "gap": 0.0010034039531917173,
+      "received_mass": 0.004776942867617531,
+      "required_weight": 0.005780346820809248,
+      "skill": "Spring Boot"
+    },
+    {
+      "cost": 0.3614693880081177,
+      "fulfillment_ratio": 0.8267494413802016,
+      "gap": 0.0010014483157213781,
+      "received_mass": 0.00477889850508787,
+      "required_weight": 0.005780346820809248,
+      "skill": "Web application software"
+    },
+    {
+      "cost": 0.42979419231414795,
+      "fulfillment_ratio": 0.828082968259872,
+      "gap": 0.000993740067862011,
+      "received_mass": 0.004786606752947237,
+      "required_weight": 0.005780346820809248,
+      "skill": "Selenium"
+    },
+    {
+      "cost": 0.427901029586792,
+      "fulfillment_ratio": 0.8289645336806619,
+      "gap": 0.000988644313984613,
+      "received_mass": 0.004791702506824635,
+      "required_weight": 0.005780346820809248,
+      "skill": "Docker"
+    },
+    {
+      "cost": 0.34995561838150024,
+      "fulfillment_ratio": 0.8294169625300253,
+      "gap": 0.0009860291183235535,
+      "received_mass": 0.004794317702485695,
+      "required_weight": 0.005780346820809248,
+      "skill": "StataCorp Stata"
+    },
+    {
+      "cost": 0.3463873267173767,
+      "fulfillment_ratio": 0.8294523511281529,
+      "gap": 0.0009858245599528737,
+      "received_mass": 0.0047945222608563745,
+      "required_weight": 0.005780346820809248,
+      "skill": "JavaScript framework software"
+    },
+    {
+      "cost": 0.3517516056696574,
+      "fulfillment_ratio": 0.8333412373111955,
+      "gap": 0.000963345449068234,
+      "received_mass": 0.004817001371741014,
+      "required_weight": 0.005780346820809248,
+      "skill": "Eclipse IDE"
+    },
+    {
+      "cost": 0.3741498589515686,
+      "fulfillment_ratio": 0.8407247056883821,
+      "gap": 0.000920666441107618,
+      "received_mass": 0.00485968037970163,
+      "required_weight": 0.005780346820809248,
+      "skill": "Google Meet"
+    },
+    {
+      "cost": 0.4056547482808431,
+      "fulfillment_ratio": 0.8413241983642373,
+      "gap": 0.0009172011655246394,
+      "received_mass": 0.004863145655284609,
+      "required_weight": 0.005780346820809248,
+      "skill": "Elasticsearch"
+    },
+    {
+      "cost": 0.40965716044108075,
+      "fulfillment_ratio": 0.8422053338398918,
+      "gap": 0.0009121078968792381,
+      "received_mass": 0.00486823892393001,
+      "required_weight": 0.005780346820809248,
+      "skill": "Kubernetes"
+    },
+    {
+      "cost": 0.3409273624420166,
+      "fulfillment_ratio": 0.8423641686877072,
+      "gap": 0.0009111897763716343,
+      "received_mass": 0.004869157044437614,
+      "required_weight": 0.005780346820809248,
+      "skill": "MathWorks Simulink"
+    },
+    {
+      "cost": 0.3472319444020589,
+      "fulfillment_ratio": 0.8576044459143054,
+      "gap": 0.0008230956883566159,
+      "received_mass": 0.004957251132452632,
+      "required_weight": 0.005780346820809248,
+      "skill": "Splunk Enterprise"
+    },
+    {
+      "cost": 0.3871335983276367,
+      "fulfillment_ratio": 0.8583693786262807,
+      "gap": 0.0008186741119868167,
+      "received_mass": 0.004961672708822432,
+      "required_weight": 0.005780346820809248,
+      "skill": "GitLab"
+    },
+    {
+      "cost": 0.35202618439992267,
+      "fulfillment_ratio": 0.8586791916391753,
+      "gap": 0.0008168832853226865,
+      "received_mass": 0.004963463535486562,
+      "required_weight": 0.005780346820809248,
+      "skill": "Marketo Marketing Automation"
+    },
+    {
+      "cost": 0.38730180263519287,
+      "fulfillment_ratio": 0.8592923124967337,
+      "gap": 0.0008133392341229265,
+      "received_mass": 0.004967007586686322,
+      "required_weight": 0.005780346820809248,
+      "skill": "Chef"
+    },
+    {
+      "cost": 0.31594955921173096,
+      "fulfillment_ratio": 0.8610715479499789,
+      "gap": 0.0008030546361272898,
+      "received_mass": 0.0049772921846819584,
+      "required_weight": 0.005780346820809248,
+      "skill": "Amazon Redshift"
+    },
+    {
+      "cost": 0.31959720452626544,
+      "fulfillment_ratio": 0.8694569488958038,
+      "gap": 0.0007545841104288796,
+      "received_mass": 0.005025762710380369,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apache Airflow"
+    },
+    {
+      "cost": 0.35129817326863605,
+      "fulfillment_ratio": 0.8719379820916653,
+      "gap": 0.0007402428780828594,
+      "received_mass": 0.005040103942726389,
+      "required_weight": 0.005780346820809248,
+      "skill": "Border Gateway Protocol BGP"
+    },
+    {
+      "cost": 0.334549958889301,
+      "fulfillment_ratio": 0.8761674606571482,
+      "gap": 0.0007157950251031895,
+      "received_mass": 0.005064551795706059,
+      "required_weight": 0.005780346820809248,
+      "skill": "RESTful API"
+    },
+    {
+      "cost": 0.3480865955352783,
+      "fulfillment_ratio": 0.8800430149138063,
+      "gap": 0.0006933929773768419,
+      "received_mass": 0.005086953843432406,
+      "required_weight": 0.005780346820809248,
+      "skill": "Prometheus"
+    },
+    {
+      "cost": 0.2919929623603821,
+      "fulfillment_ratio": 0.8806949462139518,
+      "gap": 0.0006896245883586602,
+      "received_mass": 0.005090722232450588,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Azure DevOps Services"
+    },
+    {
+      "cost": 0.27933283646901447,
+      "fulfillment_ratio": 0.8826798764099478,
+      "gap": 0.0006781510034107058,
+      "received_mass": 0.005102195817398542,
+      "required_weight": 0.005780346820809248,
+      "skill": "Oracle SQL Developer"
+    },
+    {
+      "cost": 0.29494627316792804,
+      "fulfillment_ratio": 0.882836279979399,
+      "gap": 0.0006772469365352663,
+      "received_mass": 0.005103099884273982,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft SQL Server Integration Services SSIS"
+    },
+    {
+      "cost": 0.29611241817474365,
+      "fulfillment_ratio": 0.8835215807988615,
+      "gap": 0.0006732856601221878,
+      "received_mass": 0.00510706116068706,
+      "required_weight": 0.005780346820809248,
+      "skill": "Red Hat Enterprise Linux"
+    },
+    {
+      "cost": 0.29780805110931396,
+      "fulfillment_ratio": 0.8864004650754455,
+      "gap": 0.0006566447105465579,
+      "received_mass": 0.00512370211026269,
+      "required_weight": 0.005780346820809248,
+      "skill": "Red Hat OpenShift"
+    },
+    {
+      "cost": 0.2785404125849406,
+      "fulfillment_ratio": 0.8875042101609554,
+      "gap": 0.0006502646811505468,
+      "received_mass": 0.0051300821396587015,
+      "required_weight": 0.005780346820809248,
+      "skill": "Salesforce software"
+    },
+    {
+      "cost": 0.29167763392130536,
+      "fulfillment_ratio": 0.8894339969013279,
+      "gap": 0.0006391098445009949,
+      "received_mass": 0.005141236976308253,
+      "required_weight": 0.005780346820809248,
+      "skill": "Amazon Elastic Compute Cloud EC2"
+    },
+    {
+      "cost": 0.30060311158498126,
+      "fulfillment_ratio": 0.8945451752683419,
+      "gap": 0.0006095654608766366,
+      "received_mass": 0.005170781359932612,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft SQL Server Reporting Services SSRS"
+    },
+    {
+      "cost": 0.28507216771443683,
+      "fulfillment_ratio": 0.8981879490998713,
+      "gap": 0.0005885089647406283,
+      "received_mass": 0.00519183785606862,
+      "required_weight": 0.005780346820809248,
+      "skill": "jQuery"
+    },
+    {
+      "cost": 0.3398837447166443,
+      "fulfillment_ratio": 0.8983571706268833,
+      "gap": 0.0005875308056249523,
+      "received_mass": 0.005192816015184296,
+      "required_weight": 0.005780346820809248,
+      "skill": "Drupal"
+    },
+    {
+      "cost": 0.2734934091567993,
+      "fulfillment_ratio": 0.898608462129916,
+      "gap": 0.0005860782535843006,
+      "received_mass": 0.005194268567224948,
+      "required_weight": 0.005780346820809248,
+      "skill": "Microsoft Power Automate"
+    },
+    {
+      "cost": 0.2744486331939697,
+      "fulfillment_ratio": 0.8989332700128807,
+      "gap": 0.0005842007513706315,
+      "received_mass": 0.005196146069438617,
+      "required_weight": 0.005780346820809248,
+      "skill": "Apache Subversion SVN"
+    },
+    {
+      "cost": 0.2618494431177775,
+      "fulfillment_ratio": 0.8993392977523659,
+      "gap": 0.0005818537702175384,
+      "received_mass": 0.00519849305059171,
+      "required_weight": 0.005780346820809248,
+      "skill": "Oracle PL/SQL"
+    },
+    {
+      "cost": 0.2816174030303955,
+      "fulfillment_ratio": 0.899614017227155,
+      "gap": 0.0005802657963748271,
+      "received_mass": 0.005200081024434421,
+      "required_weight": 0.005780346820809248,
+      "skill": "Cisco Webex"
+    }
+  ]
+}

@@ -145,6 +145,28 @@ def main() -> None:
     assert fourth_gh_check is True, "Expected True when force=True regardless of cache state"
     print("  -> PASSED (True, explicit refresh bypasses the cache as expected)\n")
 
+    # Step 12: a FAILED fetch also persists extracted_github_skills=[] with a
+    # fresh timestamp -- it must NOT be served as a valid 24h cache entry.
+    save_github_skills(db, user_id, "octocat", [], fetch_status="failed")
+    print("Saved a FAILED fetch for username='octocat' (skills=[], status='failed')")
+    failed_gh_check = needs_github_refetch(db, user_id, "octocat")
+    print(f"needs_github_refetch() after a failed fetch, within TTL: {failed_gh_check}")
+    assert failed_gh_check is True, (
+        "Expected True -- a failed fetch must always allow a retry, never be "
+        "treated as a fresh cache hit (this is the silent-failure bug fix)"
+    )
+    print("  -> PASSED (True, failed fetch is retried, not cached)\n")
+
+    save_github_skills(db, user_id, "octocat", fake_github_skills, fetch_status="success")
+    print("Re-saved a SUCCESSFUL fetch for username='octocat'")
+    recovered_gh_check = needs_github_refetch(db, user_id, "octocat")
+    print(f"needs_github_refetch() after recovery, within TTL: {recovered_gh_check}")
+    assert recovered_gh_check is False, (
+        "Expected False -- a successful fetch after a failure should restore the "
+        "normal 24h cache hit without needing to wait out any TTL"
+    )
+    print("  -> PASSED (False, cache hit restored after a successful retry)\n")
+
     print("=" * 70)
     print("SUMMARY: all checks passed")
     print("=" * 70)
