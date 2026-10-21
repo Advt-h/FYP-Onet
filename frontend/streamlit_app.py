@@ -94,22 +94,22 @@ def _backend_is_up():
 
 
 def _ensure_embedded_backend():
+    """Until the backend answers, show a waiting message and re-check every few
+    seconds. Each script run ends quickly instead of blocking for minutes while
+    the models load: Community Cloud health-checks the app by running this
+    script, and a run that never finishes counts as a failure."""
     if not EMBEDDED_BACKEND:
         return
     _start_embedded_backend()
     if _backend_is_up():
         return
-    with st.spinner(
+    st.info(
         "Starting the backend and loading the AI models. After the app wakes up "
-        "this takes a few minutes (longer the very first time)..."
-    ):
-        deadline = time.time() + 15 * 60
-        while time.time() < deadline:
-            if _backend_is_up():
-                return
-            time.sleep(2)
-    st.error("The backend did not start. Check the app logs (Manage app -> Logs).")
-    st.stop()
+        "this takes a few minutes (longer the very first time). This page "
+        "refreshes by itself."
+    )
+    time.sleep(5)
+    st.rerun()
 
 
 _ensure_embedded_backend()
