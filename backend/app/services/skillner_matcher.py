@@ -1,6 +1,6 @@
 import os
+import threading
 from contextlib import contextmanager
-from functools import lru_cache
 from pathlib import Path
 
 from app.services.skillner_determinism import make_deterministic
@@ -35,9 +35,9 @@ def _temporary_cwd(path: Path):
     at import time (no constructor param to point it elsewhere), so this is
     the only way to make it read our vendored copy instead of live-fetching
     from raw.githubusercontent.com and writing into whatever the process's
-    real CWD happens to be. Only ever exercised once per process -- the
-    caller below is @lru_cache-guarded -- so this is a one-time, first-call
-    race window, not a per-request concern. Every other CWD-sensitive path
+    real CWD happens to be. Only ever exercised once per process, under
+    _get_skill_extractor()'s lock, so no two threads are inside it at once.
+    Every other CWD-sensitive path
     in this codebase already uses Path(__file__)-based absolute paths, so
     nothing else here is expected to race against it.
     """
@@ -49,8 +49,30 @@ def _temporary_cwd(path: Path):
         os.chdir(original)
 
 
-@lru_cache
+_skill_extractor = None
+_skill_extractor_lock = threading.Lock()
+
+
 def _get_skill_extractor():
+    """The process-wide SkillNER extractor, loaded once.
+
+    Locked rather than @lru_cache'd: lru_cache lets two threads that miss
+    at the same moment BOTH run the load, and the load changes the
+    process-wide working directory (_temporary_cwd). Two overlapping loads
+    can restore each other's directory in the wrong order and leave the
+    whole process in data/skillner/ (audit #21). Requests run in a
+    threadpool, so two first-time uploads arriving together could trigger
+    it. The double check keeps the lock off the path once loaded.
+    """
+    global _skill_extractor
+    if _skill_extractor is None:
+        with _skill_extractor_lock:
+            if _skill_extractor is None:
+                _skill_extractor = _load_skill_extractor()
+    return _skill_extractor
+
+
+def _load_skill_extractor():
     with _temporary_cwd(SKILLNER_DATA_DIR):
         import spacy
         from spacy.matcher import PhraseMatcher

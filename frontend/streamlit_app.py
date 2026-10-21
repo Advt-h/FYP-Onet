@@ -1,20 +1,118 @@
 import csv
+import os
 import re
+import sys
+import threading
+import time
 from pathlib import Path
 
 import requests
 import streamlit as st
 
 
-BACKEND_URL = "http://127.0.0.1:8000"
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-TECHNICAL_SKILLS_PATH = PROJECT_ROOT / "backend" / "data" / "processed" / "technical_skills.csv"
+BACKEND_DIR = PROJECT_ROOT / "backend"
+TECHNICAL_SKILLS_PATH = BACKEND_DIR / "data" / "processed" / "technical_skills.csv"
+
+
+def _setting(name, default=None):
+    """A value from Streamlit secrets (.streamlit/secrets.toml locally, the
+    app's Secrets box on Community Cloud), else the environment, else default."""
+    try:
+        if name in st.secrets:
+            return str(st.secrets[name])
+    except Exception:
+        pass  # no secrets file at all -- normal when running locally
+    return os.environ.get(name, default)
+
+
+# EMBEDDED_BACKEND=true runs the FastAPI backend inside this Streamlit process
+# (a background thread on localhost). That is how the app is deployed on
+# Streamlit Community Cloud, which only serves one Streamlit app. Locally,
+# leave it unset and run the backend separately as usual.
+EMBEDDED_BACKEND = _setting("EMBEDDED_BACKEND", "false").strip().lower() in ("1", "true", "yes")
+EMBEDDED_BACKEND_PORT = 8000
+BACKEND_URL = (
+    f"http://127.0.0.1:{EMBEDDED_BACKEND_PORT}"
+    if EMBEDDED_BACKEND
+    else _setting("BACKEND_URL", "http://127.0.0.1:8000").rstrip("/")
+)
 
 
 st.set_page_config(
     page_title="AI Career Guidance System",
     layout="wide",
 )
+
+
+def _export_secrets_to_environment():
+    """The backend reads its settings (SECRET_KEY, GROQ_API_KEY, ...) from
+    environment variables. Streamlit documents root-level secrets as also
+    available in os.environ but not when that happens, so copy them across
+    explicitly before the backend is imported."""
+    try:
+        for key, value in st.secrets.items():
+            if not isinstance(value, dict):
+                os.environ.setdefault(key, str(value))
+    except Exception:
+        pass
+
+
+@st.cache_resource
+def _start_embedded_backend():
+    """Start the backend once per process (Streamlit reruns this script on
+    every interaction; cache_resource makes this run only the first time)."""
+    _export_secrets_to_environment()
+    # The CareerBERT model isn't pre-downloaded on Community Cloud, so the
+    # first load must be allowed to fetch it (careerbert_loader only sets
+    # HF_HUB_OFFLINE=1 as a default).
+    os.environ.setdefault("HF_HUB_OFFLINE", "0")
+    # Load every model before the backend starts answering, so the first
+    # upload or recommendation doesn't hit this app's request timeouts.
+    os.environ.setdefault("PRELOAD_MODELS", "true")
+    if str(BACKEND_DIR) not in sys.path:
+        sys.path.insert(0, str(BACKEND_DIR))
+
+    def serve():
+        import uvicorn
+
+        from app.main import app as backend_app
+
+        uvicorn.Server(
+            uvicorn.Config(backend_app, host="127.0.0.1", port=EMBEDDED_BACKEND_PORT, log_level="info")
+        ).run()
+
+    threading.Thread(target=serve, name="embedded-backend", daemon=True).start()
+    return True
+
+
+def _backend_is_up():
+    try:
+        return requests.get(f"{BACKEND_URL}/health", timeout=2).status_code == 200
+    except requests.exceptions.RequestException:
+        return False
+
+
+def _ensure_embedded_backend():
+    if not EMBEDDED_BACKEND:
+        return
+    _start_embedded_backend()
+    if _backend_is_up():
+        return
+    with st.spinner(
+        "Starting the backend and loading the AI models. After the app wakes up "
+        "this takes a few minutes (longer the very first time)..."
+    ):
+        deadline = time.time() + 15 * 60
+        while time.time() < deadline:
+            if _backend_is_up():
+                return
+            time.sleep(2)
+    st.error("The backend did not start. Check the app logs (Manage app -> Logs).")
+    st.stop()
+
+
+_ensure_embedded_backend()
 st.title("AI Career Guidance System")
 st.subheader("Personalized Career Recommendation Platform")
 st.divider()
@@ -300,6 +398,7 @@ def show_login_register_page():
                 "Password",
                 type="password",
                 key="register_password",
+                help="At least 8 characters.",
             )
             submitted = st.form_submit_button("Register")
 
@@ -561,8 +660,8 @@ def show_onboarding():
                 "/resume/upload",
                 files=files,
                 headers=get_auth_headers(),
-                spinner_text="Uploading resume...",
-                timeout=30,
+                spinner_text="Uploading resume and extracting skills...",
+                timeout=120,
             )
 
             if response is not None and response.status_code == 200:
@@ -805,9 +904,13 @@ def display_recommendation(recommendation):
                 )
                 if is_ott:
                     st.caption(
-                        "Optimal-transport fit score for this role, based on your "
-                        "extracted skills -- not an absolute readiness percentage."
+                        "Optimal-transport fit score for this role, counting only the "
+                        "required skills one of your skills genuinely matches -- not an "
+                        "absolute readiness percentage."
                     )
+                    raw_score = format_match_score(recommendation.get("raw_match_score"))
+                    if raw_score is not None and raw_score != match_score:
+                        st.caption(f"{raw_score:.3f}% before the genuine-match filter.")
                     matched = recommendation.get("_ott_matched_count")
                     required = recommendation.get("_ott_required_count")
                     if matched is not None and required is not None:
@@ -904,7 +1007,11 @@ def agent_pipeline_response_to_recommendation(data):
 
     return {
         "role": top.get("role"),
-        "match_score": top.get("readiness_score"),
+        # The genuine-match score (only required skills one of the user's
+        # skills genuinely matches earn credit) -- the same number the report
+        # quotes. The raw transport score is kept for comparison.
+        "match_score": data.get("genuine_fit_score", top.get("readiness_score")),
+        "raw_match_score": top.get("readiness_score"),
         "missing_skills": missing_skills,
         # Deterministic skill_resources.py lookups (Step 8) -- not stubs
         # anymore, read straight from the backend response.
@@ -1083,7 +1190,7 @@ def _render_github_skills_section():
 
     error = snapshot.get("error") if snapshot else None
     fetch_status = cache_state.get("github_fetch_status") if cache_state else None
-    fetched_username = cache_state.get("github_username") if cache_state else None
+    fetched_username = cache_state.get("github_fetched_username") if cache_state else None
     raw_github_count = cache_state.get("github_skills_count") if cache_state else None
 
     header = (
@@ -1104,7 +1211,7 @@ def _render_github_skills_section():
 
         # Contributed set is empty -- say why, using the fields the earlier
         # silent-failure fix added (snapshot["error"] on a fresh run, plus
-        # /debug/cache-state's github_fetch_status / github_username otherwise).
+        # /debug/cache-state's github_fetch_status / github_fetched_username otherwise).
         if error:
             st.warning(f"GitHub sync failed: {error}")
             st.caption(
@@ -1378,13 +1485,12 @@ def show_recommendation():
                 st.subheader("Career Readiness Report")
                 st.caption("Generated from computed data (AI summary unavailable)")
 
+            # Plain st.markdown, not Markdown wrapped in an HTML <div> with
+            # unsafe_allow_html: inside an HTML block the report's ## headings
+            # and - bullets are not rendered, and raw HTML from scraped job
+            # titles would be. The bordered container provides the framing.
             report_body = _strip_per_skill_ratios(recommendation.get("final_report", ""))
-            report_html = f"""
-            <div style="border-left: 4px solid #00bcd4; padding-left: 16px; color: #e0e0e0;">
-                {report_body}
-            </div>
-            """
-            st.markdown(report_html, unsafe_allow_html=True)
+            st.markdown(report_body)
 
 
 show_backend_connection_button()

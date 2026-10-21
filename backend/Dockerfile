@@ -11,7 +11,8 @@ ENV HOME=/home/user \
     HF_HOME=/home/user/.cache/huggingface \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PRELOAD_MODELS=true
 WORKDIR /home/user/app
 
 # CPU-only torch first. The default PyPI wheel bundles ~2.5 GB of CUDA

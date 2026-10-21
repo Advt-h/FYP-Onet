@@ -21,7 +21,12 @@ from app.taxonomy.onet_loader import (
 # ties are now broken shortest-skill-first rather than by hash-seed-0 set
 # order, so a cached result can differ from what extraction now returns for
 # the same resume (e.g. "jenkins 2" -> "jenkins"). Re-extract rather than mix.
-EXTRACTOR_VERSION = 5
+# Bumped 5->6 when POST /resume/upload switched from extract_skills() alone
+# to the full section-aware + SkillNER extraction the pipeline uses. Uploads
+# before that were stamped with the same version number as full extractions,
+# so without this bump re-uploading the same file would keep serving the
+# basic-matcher result from cache.
+EXTRACTOR_VERSION = 6
 
 FUZZY_THRESHOLD = 85
 FUZZY_MIN_TOKEN_LENGTH = 3

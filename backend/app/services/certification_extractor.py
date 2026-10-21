@@ -1,6 +1,5 @@
+import os
 from functools import lru_cache
-
-import en_cv_info_extr
 
 # The only entity label this module reads out of en_cv_info_extr's output --
 # the model also tags ADDRESS/EDUCATION/EXPERIENCE/etc. (see its meta.json),
@@ -9,8 +8,20 @@ import en_cv_info_extr
 CERTIFICATION_LABEL = "CERTIFICATION"
 
 
+def certification_model_enabled() -> bool:
+    """CERTIFICATION_MODEL=off skips this model entirely (certifications come
+    back empty). A memory escape hatch for small hosts: it is a transformer
+    model holding several hundred MB, and certifications don't feed the
+    skill-gap score. On by default."""
+    return os.environ.get("CERTIFICATION_MODEL", "on").strip().lower() not in ("off", "false", "0", "no")
+
+
 @lru_cache
 def _get_model():
+    # Imported here, not at module level, so that with the model switched off
+    # the package (and the transformer stack it pulls in) is never loaded.
+    import en_cv_info_extr
+
     return en_cv_info_extr.load()
 
 
@@ -32,7 +43,7 @@ def extract_certifications(text: str) -> list[str]:
     is available, hence the plain list[str] return type rather than a
     structured cert object.
     """
-    if not text.strip():
+    if not text.strip() or not certification_model_enabled():
         return []
 
     nlp = _get_model()

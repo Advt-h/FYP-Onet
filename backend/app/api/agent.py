@@ -10,13 +10,17 @@ from app.pipeline.pipeline import (
     run_pipeline_react,
 )
 from app.pipeline.state import PipelineState
+from app.core.rate_limit import limit_pipeline_runs
 from app.core.security import get_current_user
 from app.core.uploads import read_pdf_upload
 from app.db.database import get_db
 from app.models.models import User
 
 
-router = APIRouter(prefix="/agent", tags=["agent"])
+# Every route here runs the pipeline, so every route counts against the same
+# per-user budget (limit_pipeline_runs). get_current_user is resolved once per
+# request and shared with that dependency.
+router = APIRouter(prefix="/agent", tags=["agent"], dependencies=[Depends(limit_pipeline_runs)])
 
 
 # Every run_pipeline* function below is fully synchronous and slow: PyMuPDF
@@ -97,7 +101,7 @@ async def run_agent_pipeline_cached(
     except NoCachedResumeError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No resume on file -- please upload one first",
+            detail="Please upload your resume on the Onboarding page first (after an update, it may need uploading again).",
         )
 
     return _to_response(state)

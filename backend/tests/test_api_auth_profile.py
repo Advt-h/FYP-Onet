@@ -95,6 +95,34 @@ def test_accounts_created_before_the_password_rule_can_still_log_in(client, db_s
     assert response.status_code == 200
 
 
+def test_email_is_case_insensitive_for_register_and_login(client, db_session):
+    from app.models.models import User
+
+    created = client.post("/auth/register", json={"email": " Mixed@Example.com ", "password": "long-enough-pw"})
+    assert created.status_code == 201
+    assert created.json()["email"] == "mixed@example.com"
+    assert db_session.query(User).one().email == "mixed@example.com"
+
+    for typed in ("mixed@example.com", "MIXED@example.com", "Mixed@Example.com "):
+        login = client.post("/auth/login", data={"username": typed, "password": "long-enough-pw"})
+        assert login.status_code == 200, f"login failed for {typed!r}"
+
+    duplicate = client.post("/auth/register", json={"email": "mixed@EXAMPLE.com", "password": "long-enough-pw"})
+    assert duplicate.status_code == 400
+
+
+def test_accounts_stored_with_capitals_before_the_change_still_log_in(client, db_session):
+    from app.core.security import get_password_hash
+    from app.models.models import User
+
+    db_session.add(User(email="Legacy@Example.com", hashed_password=get_password_hash("long-enough-pw")))
+    db_session.commit()
+
+    for typed in ("Legacy@Example.com", "legacy@example.com"):
+        login = client.post("/auth/login", data={"username": typed, "password": "long-enough-pw"})
+        assert login.status_code == 200, f"login failed for {typed!r}"
+
+
 def test_cors_origins_are_read_from_a_comma_separated_setting():
     from app.core.config import Settings
 

@@ -2,18 +2,12 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.core.rate_limit import limit_resume_uploads
 from app.core.security import get_current_user
 from app.core.uploads import read_pdf_upload
 from app.db.database import get_db
 from app.models.models import User, UserProfileMemory, UserSkill
-from app.services.resume_parser import extract_text_from_pdf
-from app.services.skill_extractor import extract_skills
-from app.services.user_metadata_service import (
-    compute_resume_hash,
-    get_or_create_metadata,
-    needs_skill_reextraction,
-    save_extracted_skills,
-)
+from app.pipeline.pipeline import ResumeExtractionError, extract_and_cache_resume
 
 
 router = APIRouter(prefix="/resume", tags=["resume"])
@@ -25,65 +19,70 @@ def _extract_and_store_skills(
     pdf_content: bytes,
     filename: str | None,
 ) -> list[dict]:
-    """Everything in the upload path that blocks: PDF text extraction, the
-    full-vocabulary skill sweep, and the database writes.
+    """Everything in the upload path that blocks: PDF parsing, the full skill
+    extraction, and the database writes -- handed to the threadpool by the
+    route below (same reasoning as the comment at the top of app/api/agent.py).
 
-    Split out of upload_resume() so it can be handed to the threadpool --
-    extract_skills() alone scans the entire O*NET vocabulary, and running it
-    on the event loop froze every other request for the duration. Same
-    reasoning as the comment at the top of app/api/agent.py.
+    Runs the SAME extraction the pipeline does (extract_and_cache_resume():
+    section-aware parsing, ALIAS_MAP tiers + SkillNER, certifications,
+    education). This route used to run extract_skills() alone over the whole
+    text and cache that, and the Recommendation page scores straight from the
+    cache, so the full extraction never reached a score in the React app.
     """
-    resume_hash = compute_resume_hash(pdf_content)
-
-    if needs_skill_reextraction(db, user_id, resume_hash):
-        try:
-            resume_text = extract_text_from_pdf(pdf_content)
-        except Exception as exc:
+    try:
+        result = extract_and_cache_resume(db, user_id, pdf_content)
+    except ResumeExtractionError as exc:
+        if exc.stage == "parse_resume":
             # read_pdf_upload() rejects files that aren't PDFs at all, but a
             # truncated, encrypted or otherwise malformed one still reaches
-            # PyMuPDF, which raises. Without this the client got a bare 500
-            # with nothing to indicate the file itself was the problem.
+            # PyMuPDF and fails here. That's the user's file, not the server:
+            # say so with a 400 instead of a bare 500.
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="This PDF could not be read. It may be corrupted or password-protected.",
             ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Skill extraction failed on the server. Please try again.",
+        ) from exc
 
-        extracted_skills = extract_skills(resume_text)
-        save_extracted_skills(db, user_id, resume_hash, extracted_skills)
-    else:
-        extracted_skills = get_or_create_metadata(db, user_id).extracted_skills or []
+    extracted_skills = result["extracted_skills"]
 
+    # UserSkill rows with source="resume" are what the Onboarding page lists
+    # back to the user. Scoring reads UserMetadata (written above), not these.
     db.query(UserSkill).filter(
         UserSkill.user_id == user_id,
         UserSkill.source == "resume",
     ).delete(synchronize_session=False)
 
     for match in extracted_skills:
-        user_skill = UserSkill(
-            user_id=user_id,
-            skill_name=match["skill"],
-            source="resume",
-            confidence=match["score"] / 100,
+        db.add(
+            UserSkill(
+                user_id=user_id,
+                skill_name=match["skill"],
+                source="resume",
+                confidence=match["score"] / 100,
+            )
         )
-        db.add(user_skill)
 
-    memory = UserProfileMemory(
-        user_id=user_id,
-        memory_type="resume_upload",
-        content=f"Resume uploaded with {len(extracted_skills)} extracted skills",
-        source="resume",
-        metadata_json={
-            "filename": filename,
-            "extracted_skills": extracted_skills,
-        },
+    db.add(
+        UserProfileMemory(
+            user_id=user_id,
+            memory_type="resume_upload",
+            content=f"Resume uploaded with {len(extracted_skills)} extracted skills",
+            source="resume",
+            metadata_json={
+                "filename": filename,
+                "extracted_skills": extracted_skills,
+            },
+        )
     )
-    db.add(memory)
     db.commit()
 
     return extracted_skills
 
 
-@router.post("/upload")
+@router.post("/upload", dependencies=[Depends(limit_resume_uploads)])
 async def upload_resume(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),

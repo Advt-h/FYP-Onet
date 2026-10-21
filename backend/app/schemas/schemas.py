@@ -15,6 +15,14 @@ class UserCreate(BaseModel):
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=254)
     password: str = Field(min_length=8, max_length=128)
 
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value):
+        # Before the pattern check, so " Name@Example.com " (a pasted address,
+        # a phone keyboard's capital) registers as name@example.com rather
+        # than failing validation. Login lowers too -- see app/api/auth.py.
+        return value.strip().lower() if isinstance(value, str) else value
+
 
 class UserLogin(BaseModel):
     email: str

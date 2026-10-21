@@ -45,6 +45,19 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-never-used-outside-tests")
 collect_ignore_glob = ["*_standalone.py"]
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    """The rate limiters (app/core/rate_limit.py) are process-wide, so one
+    test's failed logins would otherwise count against the next test."""
+    from app.core.rate_limit import ALL_LIMITERS
+
+    for limiter in ALL_LIMITERS:
+        limiter.clear()
+    yield
+    for limiter in ALL_LIMITERS:
+        limiter.clear()
+
+
 # ---------------------------------------------------------------------------
 # Golden baselines
 # ---------------------------------------------------------------------------

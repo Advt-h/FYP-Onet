@@ -9,3 +9,5 @@ __pycache__/
 *.pyc
 *.db
 backend/tests/fixtures/resumes/*.pdf
+.streamlit/secrets.toml
+frontend/.streamlit/secrets.toml

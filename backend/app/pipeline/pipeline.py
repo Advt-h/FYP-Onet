@@ -35,7 +35,7 @@ from app.services.resume_parser import extract_text_from_pdf
 from app.services.resume_profile import ParsedResumeProfile, SkillMatch, build_resume_profile
 from app.services.role_scoring import score_role_for_user_with_solution
 from app.services.section_detector import detect_sections
-from app.services.skill_extractor import extract_skills_with_skillner
+from app.services.skill_extractor import EXTRACTOR_VERSION, extract_skills_with_skillner
 from app.services.skill_resources import get_resources_for_missing_skills
 from app.services.user_metadata_service import (
     compute_resume_hash,
@@ -282,6 +282,78 @@ def extract_and_profile_tool(state: PipelineState) -> PipelineState:
     return state
 
 
+class ResumeExtractionError(Exception):
+    """A resume could not be turned into a profile. `stage` names the step
+    that failed ("parse_resume" = the PDF itself is unreadable,
+    "extract_and_profile" = the PDF read fine but extraction crashed), so the
+    API layer can tell the user's problem apart from the server's."""
+
+    def __init__(self, stage: str, detail: str):
+        super().__init__(f"{stage}: {detail}")
+        self.stage = stage
+        self.detail = detail
+
+
+def _extract_resume_into(state: PipelineState) -> PipelineState:
+    """The one resume-extraction path: PDF text, section-aware parsing,
+    ALIAS_MAP tiers + SkillNER per section, certifications, education.
+
+    Used by both run_pipeline_cached() and POST /resume/upload (through
+    extract_and_cache_resume()). The upload route used to run only
+    extract_skills() over the whole text -- no sections, no SkillNER, no
+    certifications or education -- and cache that, and the React app's
+    Generate button scores straight from the cache, so the deployed product
+    never ran the extraction described in the paper. Sharing this function is
+    what stops the two paths drifting apart again."""
+    state = parse_resume_tool(state)
+    if "parse_resume" in state["stage_errors"]:
+        return state
+    return extract_and_profile_tool(state)
+
+
+def _save_resume_extraction(db: Session, user_id: int, resume_hash: str, state: PipelineState) -> None:
+    """Cache one successful extraction. Skills are saved LAST on purpose:
+    save_extracted_skills() is what stamps resume_hash/extractor_version, the
+    fields needs_skill_reextraction() checks. If anything fails before that
+    commit, the cache still looks stale and the next upload redoes the work,
+    instead of serving new certifications next to old skills (audit #16)."""
+    save_extracted_certifications(db, user_id, state["extracted_certifications"])
+    save_extracted_education(db, user_id, state["extracted_education"])
+    save_extracted_skills(db, user_id, resume_hash, state["extracted_skills"])
+
+
+def extract_and_cache_resume(db: Session, user_id: int, pdf_bytes: bytes) -> dict:
+    """Extract a resume (or reuse the cached result for this exact file and
+    extractor version) and cache it. Raises ResumeExtractionError instead of
+    caching a partial result.
+
+    Returns {"extracted_skills", "extracted_certifications",
+    "extracted_education", "from_cache"}."""
+    resume_hash = compute_resume_hash(pdf_bytes)
+
+    if not needs_skill_reextraction(db, user_id, resume_hash):
+        metadata = get_or_create_metadata(db, user_id)
+        return {
+            "extracted_skills": metadata.extracted_skills or [],
+            "extracted_certifications": metadata.extracted_certifications or [],
+            "extracted_education": metadata.extracted_education or [],
+            "from_cache": True,
+        }
+
+    state = _extract_resume_into(create_initial_state(pdf_bytes))
+    for failed_stage in ("parse_resume", "extract_and_profile"):
+        if failed_stage in state["stage_errors"]:
+            raise ResumeExtractionError(failed_stage, state["stage_errors"][failed_stage])
+
+    _save_resume_extraction(db, user_id, resume_hash, state)
+    return {
+        "extracted_skills": state["extracted_skills"],
+        "extracted_certifications": state["extracted_certifications"],
+        "extracted_education": state["extracted_education"],
+        "from_cache": False,
+    }
+
+
 @stage("enrich_with_github_skills")
 def enrich_with_github_skills_tool(
     state: PipelineState, db: Session, user: User, force_github_refresh: bool = False
@@ -350,9 +422,17 @@ def _manual_skills_as_matches(db: Session, user: User) -> list[dict]:
         .filter(UserSkill.user_id == user.id, UserSkill.source == "manual_input")
         .all()
     )
+    # Normalised the same way every extractor normalises (strip + lower):
+    # _merge_skill_sources() and _build_user_profile() dedupe on the exact
+    # string, so a typed "Python" next to the resume's "python" used to be
+    # scored as two skills. Each got its own share of transport mass, which
+    # can split one required skill's supply ~50/50 between them -- and then
+    # neither passes the >0.50 dominant-share genuine-match test, so adding
+    # a skill you already had could LOWER the genuine-match score.
+    # Empty names (whitespace only) are dropped rather than scored.
     return [
         {
-            "skill": skill.skill_name,
+            "skill": skill.skill_name.strip().lower(),
             "tier": 0,
             "method": "manual_input",
             "score": (skill.confidence or 1.0) * 100,
@@ -360,6 +440,7 @@ def _manual_skills_as_matches(db: Session, user: User) -> list[dict]:
             "source": "manual",
         }
         for skill in manual_skills
+        if skill.skill_name and skill.skill_name.strip()
     ]
 
 
@@ -542,6 +623,15 @@ def fetch_jobs_and_courses_tool(state: PipelineState) -> PipelineState:
     return state
 
 
+# How many missing skills the report names: the same ten the Recommendation
+# page shows (frontend-react/app/recommendation/page.tsx, .slice(0, 10)).
+# state["missing_skills"] is sorted worst-covered first, so these are the ten
+# biggest gaps. Listing all of them (often 25+, including O*NET tools such as
+# video-editing software for web roles) made the report disagree with the
+# page it sits on.
+REPORT_MISSING_SKILLS_LIMIT = 10
+
+
 def _build_synthesis_payload(state: PipelineState) -> dict:
     ranked_roles = state.get("ranked_roles") or []
     top_role = ranked_roles[0]["role"] if ranked_roles else None
@@ -572,7 +662,9 @@ def _build_synthesis_payload(state: PipelineState) -> dict:
         # raw internal number the user shouldn't see. state["missing_skills"]
         # itself keeps the ratio untouched for the API response, debug views,
         # and the deterministic "Missing Skills" pills in the frontend.
-        "missing_skills": [m["skill"] for m in (state.get("missing_skills") or [])],
+        "missing_skills": [
+            m["skill"] for m in (state.get("missing_skills") or [])[:REPORT_MISSING_SKILLS_LIMIT]
+        ],
         "job_listings": state.get("recommended_jobs") or [],
         "recommended_courses": state.get("recommended_courses") or [],
         "recommended_certifications": state.get("recommended_certifications") or [],
@@ -627,7 +719,9 @@ def synthesize_report(state: PipelineState) -> PipelineState:
     top_role = ranked_roles[0]["role"] if ranked_roles else "your target role"
     # Same headline number the UI and the Groq payload use.
     readiness_score = state.get("genuine_fit_score", 0.0) if ranked_roles else 0.0
-    missing_skill_names = [m["skill"] for m in (state.get("missing_skills") or [])]
+    missing_skill_names = [
+        m["skill"] for m in (state.get("missing_skills") or [])[:REPORT_MISSING_SKILLS_LIMIT]
+    ]
     user_skill_names = state.get("user_profile", {}).get("skill_names", [])
     recommended_resources = (
         (state.get("recommended_certifications") or []) + (state.get("recommended_courses") or [])
@@ -648,8 +742,7 @@ def synthesize_report(state: PipelineState) -> PipelineState:
 
 def run_pipeline(resume_file: bytes, target_role: str | None = None) -> PipelineState:
     state = create_initial_state(resume_file, target_role)
-    state = parse_resume_tool(state)
-    state = extract_and_profile_tool(state)
+    state = _extract_resume_into(state)
     state = analyze_gaps_and_rank_roles_tool(state)
     state = fetch_jobs_and_courses_tool(state)
     state = synthesize_report(state)
@@ -682,6 +775,14 @@ def run_pipeline_cached(
             raise NoCachedResumeError(
                 f"No cached resume/skills for user_id={user.id}; a file must be uploaded"
             )
+        # Skills cached by an older extractor (including the basic-matcher-only
+        # results the upload route used to store) must not be scored as if
+        # current. With no file to re-extract from, ask for one.
+        if metadata.extractor_version != EXTRACTOR_VERSION:
+            raise NoCachedResumeError(
+                f"Cached skills for user_id={user.id} came from extractor version "
+                f"{metadata.extractor_version}, current is {EXTRACTOR_VERSION}; re-upload needed"
+            )
         logger.info("stage=parse_resume status=skipped reason=no_file_given_using_cache")
         logger.info("stage=extract_and_profile status=skipped reason=no_file_given_using_cache")
         state["extracted_skills"] = metadata.extracted_skills or []
@@ -691,12 +792,9 @@ def run_pipeline_cached(
     else:
         resume_hash = compute_resume_hash(resume_pdf_bytes)
         if needs_skill_reextraction(db, user.id, resume_hash):
-            state = parse_resume_tool(state)
-            state = extract_and_profile_tool(state)
+            state = _extract_resume_into(state)
             if not state["stage_errors"]:
-                save_extracted_skills(db, user.id, resume_hash, state["extracted_skills"])
-                save_extracted_certifications(db, user.id, state["extracted_certifications"])
-                save_extracted_education(db, user.id, state["extracted_education"])
+                _save_resume_extraction(db, user.id, resume_hash, state)
         else:
             logger.info("stage=parse_resume status=skipped reason=cached")
             logger.info("stage=extract_and_profile status=skipped reason=cached")
@@ -880,8 +978,7 @@ def _react_check_cache_status(state: PipelineState, db: Session, user: User) -> 
 
 
 def _react_reparse_resume(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
-    state = parse_resume_tool(state)
-    state = extract_and_profile_tool(state)
+    state = _extract_resume_into(state)
 
     parse_error = state["stage_errors"].get("parse_resume")
     profile_error = state["stage_errors"].get("extract_and_profile")
@@ -889,9 +986,7 @@ def _react_reparse_resume(state: PipelineState, db: Session, user: User) -> tupl
         return state, f"reparse_resume failed: {parse_error or profile_error}"
 
     resume_hash = compute_resume_hash(state["resume_pdf_bytes"])
-    save_extracted_skills(db, user.id, resume_hash, state["extracted_skills"])
-    save_extracted_certifications(db, user.id, state["extracted_certifications"])
-    save_extracted_education(db, user.id, state["extracted_education"])
+    _save_resume_extraction(db, user.id, resume_hash, state)
 
     # After the resume-only save above -- merges in GitHub-derived and
     # manually-added skills, same as run_pipeline_cached(). The manual-skills
@@ -937,12 +1032,9 @@ def _ensure_skills_loaded(state: PipelineState, db: Session, user: User) -> Pipe
         state["extracted_education"] = metadata.extracted_education or []
         state["user_profile"] = _build_user_profile(state["extracted_skills"])
     else:
-        state = parse_resume_tool(state)
-        state = extract_and_profile_tool(state)
+        state = _extract_resume_into(state)
         if not state["stage_errors"]:
-            save_extracted_skills(db, user.id, resume_hash, state["extracted_skills"])
-            save_extracted_certifications(db, user.id, state["extracted_certifications"])
-            save_extracted_education(db, user.id, state["extracted_education"])
+            _save_resume_extraction(db, user.id, resume_hash, state)
 
     state = enrich_with_github_skills_tool(state, db, user)
     state = enrich_with_manual_skills_tool(state, db, user)

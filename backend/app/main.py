@@ -30,6 +30,7 @@ from app.api.profile import router as profile_router  # noqa: E402
 from app.api.recommend import router as recommend_router  # noqa: E402
 from app.api.resume import router as resume_router  # noqa: E402
 from app.core.config import settings  # noqa: E402
+from app.core.model_preload import preload_models  # noqa: E402
 from app.db.migrations import run_migrations  # noqa: E402
 
 
@@ -39,6 +40,8 @@ async def lifespan(app: FastAPI):
     # history, and one that predates Alembic is adopted at the baseline and
     # then brought forward. See app/db/migrations.py.
     run_migrations()
+    if settings.PRELOAD_MODELS:
+        preload_models()
     yield
 
 

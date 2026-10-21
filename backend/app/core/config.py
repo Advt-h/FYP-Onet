@@ -41,6 +41,20 @@ class Settings(BaseSettings):
     # real URL, e.g. CORS_ORIGINS=https://career-growth.vercel.app
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
 
+    # Load spaCy/SkillNER, CareerBERT and the certification model during
+    # startup instead of on the first request that needs them. On in the
+    # deployment image (backend/Dockerfile), where the Space restarts after
+    # sleeping and the first visitor would otherwise wait ~30-60 s. Off by
+    # default so `uvicorn --reload` restarts stay fast during development.
+    PRELOAD_MODELS: bool = False
+
+    # Per-account rate limits -- see app/core/rate_limit.py. Raise them on the
+    # Space (Settings -> Variables) if a live demo ever hits one.
+    LOGIN_MAX_FAILURES: int = 5
+    LOGIN_WINDOW_MINUTES: int = 15
+    PIPELINE_RUNS_PER_HOUR: int = 20
+    RESUME_UPLOADS_PER_HOUR: int = 10
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip().rstrip("/") for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
