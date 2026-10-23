@@ -188,6 +188,45 @@ def fetch_user_repos(username: str) -> list[dict]:
         raise error from exc
 
 
+def fetch_recent_pushes(username: str, limit: int = 5) -> list[dict]:
+    """The cheap freshness probe behind the agent's check_github_freshness
+    tool: ONE repos-list request (same endpoint/params as fetch_user_repos(),
+    just a smaller page), versus a full fetch's 1 + one README call per repo.
+    Returns up to `limit` non-fork repos, most-recently-pushed first, as
+    {name, pushed_at (ISO-8601 string), language, description}. Forks are
+    dropped after the request, so fewer than `limit` can come back.
+
+    Same error contract as fetch_user_repos(): raises a typed
+    GitHubFetchError on any real failure, [] only for a user with no repos."""
+    try:
+        response = requests.get(
+            f"{GITHUB_API_BASE}/users/{username}/repos",
+            headers=_headers(),
+            params={
+                "type": "owner",
+                "sort": "pushed",
+                "direction": "desc",
+                "per_page": limit,
+            },
+            timeout=REQUEST_TIMEOUT,
+        )
+        response.raise_for_status()
+        return [
+            {
+                "name": repo["name"],
+                "pushed_at": repo.get("pushed_at"),
+                "language": repo.get("language"),
+                "description": repo.get("description"),
+            }
+            for repo in response.json()
+            if not repo.get("fork", False)
+        ]
+    except requests.RequestException as exc:
+        error = _classify_request_exception(exc, context=f"fetch_recent_pushes(username={username!r})")
+        logger.warning("github_client: %s", error)
+        raise error from exc
+
+
 def fetch_repo_readme(owner: str, repo: str) -> str:
     """Raw README text for owner/repo, or "" if the repo simply has none
     (HTTP 404 -- a normal, frequent case: small/example repos routinely skip
