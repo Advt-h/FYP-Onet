@@ -869,6 +869,20 @@ def get_recommendation_track(recommendation):
     return recommendation.get("role_category") or recommendation.get("role") or "Not available"
 
 
+# How many top-priority missing skills the "Learn Next" panel shows.
+LEARN_NEXT_COUNT = 3
+
+
+def _coverage_label(fulfillment_ratio):
+    """Two bands, not a raw percentage -- fulfillment_ratio is an
+    embedding-transport coverage signal, not a literal "percent of this skill
+    you have," so a bucketed label is more honest than implying that level of
+    precision."""
+    if fulfillment_ratio is not None and fulfillment_ratio >= 0.5:
+        return "partially covered"
+    return "largely missing"
+
+
 def display_recommendation(recommendation):
     role_category = get_recommendation_track(recommendation)
     match_score = format_match_score(recommendation.get("match_score"))
@@ -922,25 +936,50 @@ def display_recommendation(recommendation):
                     if matched is not None and required is not None:
                         st.write(f"**{matched} of {required}** required skills directly matched")
 
+    has_priority = any(gap.get("estimated_gain") is not None for gap in missing_skills)
+
+    # "Learn next": the top missing skills by estimated gain to the fit score.
+    # The list is already priority-ordered by the backend, so this is just the
+    # head of it, each paired with a matched course/cert if one exists.
+    if not no_catalog_skill_data and missing_skills and has_priority:
+        resources_by_skill = {}
+        for resource in recommended_certifications + recommended_courses:
+            resources_by_skill.setdefault(resource.get("skill"), resource)
+
+        st.divider()
+        with st.container(border=True):
+            st.subheader("Learn Next")
+            st.caption(
+                "Your highest-priority missing skills: the ones this role weights most, so "
+                "closing them would raise your fit score the most. Gains are estimates."
+            )
+            for rank, gap in enumerate(missing_skills[:LEARN_NEXT_COUNT], start=1):
+                gain_points = (gap.get("estimated_gain") or 0) * 100
+                coverage = _coverage_label(gap.get("fulfillment_ratio"))
+                st.markdown(f"**{rank}. {gap.get('skill', '')}** — ≈ +{gain_points:.1f} pts fit score · {coverage}")
+                resource = resources_by_skill.get(gap.get("skill"))
+                if resource:
+                    kind = "Certification" if resource.get("resource_type") == "certification" else "Course"
+                    st.caption(f"{kind}: {resource.get('resource_name', '')} ({resource.get('provider', '')})")
+
     st.divider()
     with st.container(border=True):
         st.subheader("Missing Skills")
         if no_catalog_skill_data:
             st.info("No skill-gap data available for this role yet.")
         elif missing_skills:
-            st.caption("Sorted with the least-covered skills first.")
+            st.caption(
+                "Sorted by learning priority: skills this role weights most come first."
+                if has_priority
+                else "Sorted with the least-covered skills first."
+            )
             skill_pills = []
             for gap in missing_skills:
                 skill = gap.get("skill", "")
-                fulfillment_ratio = gap.get("fulfillment_ratio")
-                # Two bands, not a raw percentage -- fulfillment_ratio is an
-                # embedding-transport coverage signal, not a literal "percent
-                # of this skill you have," so a bucketed label is more honest
-                # than implying that level of precision.
-                if fulfillment_ratio is not None and fulfillment_ratio >= 0.5:
-                    label, color = "partially covered", "#4a3a00"
-                else:
-                    label, color = "largely missing", "#3a1414"
+                label = _coverage_label(gap.get("fulfillment_ratio"))
+                color = "#4a3a00" if label == "partially covered" else "#3a1414"
+                if gap.get("estimated_gain") is not None:
+                    label = f"{label} · ≈ +{gap['estimated_gain'] * 100:.1f} pts"
                 pill_html = (
                     f'<span style="background-color: {color}; border: 1px solid #00bcd4; '
                     f'border-radius: 8px; padding: 6px 12px; display: inline-block; '
@@ -1006,7 +1045,13 @@ def agent_pipeline_response_to_recommendation(data):
     # Missing Skills display can show real gradation -- get_ott_missing_skills_for_role()
     # already sorts worst-first, this just stops throwing the ratio away.
     missing_skills = [
-        {"skill": gap["skill"], "fulfillment_ratio": gap.get("fulfillment_ratio")}
+        {
+            "skill": gap["skill"],
+            "fulfillment_ratio": gap.get("fulfillment_ratio"),
+            # Learning priority from the backend (prioritize_missing_skills):
+            # estimated gain to the fit score if this skill is closed, 0-1.
+            "estimated_gain": gap.get("estimated_gain"),
+        }
         for gap in (data.get("missing_skills") or [])[:10]
     ]
     required_count = len(raw_skill_gaps) or None

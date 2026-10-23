@@ -335,3 +335,55 @@ def genuine_fit_score_from_solution(
         if skill in genuine_skills
     )
     return float(np.clip(credited / weight_sum, 0.0, 1.0))
+
+
+def prioritize_missing_skills(
+    solution: TransportSolution | None,
+    missing_skills: list[dict],
+    genuine_skills: set[str],
+) -> list[dict]:
+    """Missing skills re-ordered by how much closing each one would raise the
+    genuine-fit score -- a learning priority that comes straight out of the
+    score formula above rather than a separate heuristic:
+
+        genuine_fit = sum_j w_j * credit_j / W,   credit_j = min(1, f_j) if j genuine else 0
+
+    so learning skill j to a genuine match (credit -> 1), all else equal,
+    raises it by
+
+        estimated_gain_j = w_j * (1 - credit_j) / W
+
+    A missing skill is almost never genuine (credit 0), so in practice this is
+    w_j / W: the most important missing skill is the one worth most. Each
+    entry gets `importance` (its raw weight) and `estimated_gain` (a 0-1
+    fraction of the score) added; sorted by gain, then worst-covered first,
+    then name, so the order is fully deterministic. With uniform weights
+    (importance_weights=None upstream) every gain is equal and this reduces to
+    the old worst-covered-first order.
+
+    "Estimated": re-solving the transport after the user gains a skill shifts
+    the other skills' coverage slightly, so the true change can differ a
+    little. Post-hoc like every other correction in this module -- reads the
+    solved plan only; sinkhorn.py, role_fit.py and the paper path are
+    untouched, and get_ott_missing_skills_for_role() keeps its own order
+    (the golden regression tests pin it)."""
+    if solution is None or not missing_skills:
+        return [dict(gap) for gap in missing_skills]
+
+    weight_sum = float(np.sum(solution.importance_weights))
+    weight_by_skill = {
+        skill: float(weight)
+        for skill, weight in zip(solution.required_skills, solution.importance_weights)
+    }
+
+    prioritized = []
+    for gap in missing_skills:
+        entry = dict(gap)
+        weight = weight_by_skill.get(entry["skill"], 0.0)
+        credit = min(1.0, entry["fulfillment_ratio"]) if entry["skill"] in genuine_skills else 0.0
+        entry["importance"] = weight
+        entry["estimated_gain"] = weight * (1.0 - credit) / weight_sum if weight_sum > 0 else 0.0
+        prioritized.append(entry)
+
+    prioritized.sort(key=lambda e: (-e["estimated_gain"], e["fulfillment_ratio"], e["skill"]))
+    return prioritized

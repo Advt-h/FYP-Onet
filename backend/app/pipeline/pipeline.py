@@ -18,7 +18,7 @@ from functools import wraps
 import requests
 from sqlalchemy.orm import Session
 
-from app.ott.transport import genuine_fit_score_from_solution
+from app.ott.transport import genuine_fit_score_from_solution, prioritize_missing_skills
 from app.pipeline.state import PipelineState, create_initial_state
 from app.models.models import User, UserProfile, UserSkill
 from app.services.github_client import GitHubFetchError, fetch_github_skill_text, fetch_recent_pushes
@@ -83,7 +83,10 @@ Rules:
 - In "Skill gap analysis", refer to missing skills by name only (a short
   bulleted or inline list). Never attach a number, ratio, percentage, score,
   or "coverage"/"fulfillment" value to an individual skill -- that per-skill
-  data is not provided and must not be invented or implied.
+  data is not provided and must not be invented or implied. The missing_skills
+  list is already ordered by learning priority (the most important skills for
+  this role first), so keep that order and present the first few as what to
+  learn first.
 - Never use the words "readiness," "ready," or "prepared" to describe the
   percentage score. Refer to it consistently as "best fit score" instead --
   e.g. "Your best fit score for [Role] is X%."
@@ -546,17 +549,23 @@ def _populate_gap_analysis(
     # get_ott_missing_skills_for_role/count_genuine_skill_matches: cost-ordered,
     # fulfillment_threshold=0.90-filtered missing skills, and a genuine
     # dominant-close-match count -- not the raw, undifferentiated gap list.
-    state["missing_skills"] = get_ott_missing_skills_for_role(top_role, skill_names, solution=solution)
+    missing_skills = get_ott_missing_skills_for_role(top_role, skill_names, solution=solution)
     genuine_matches = count_genuine_skill_matches(top_role, skill_names, solution=solution)
+    genuine_skill_names = {match["skill"] for match in genuine_matches}
     state["genuine_match_count"] = len(genuine_matches)
+    # Learning priority: re-order the missing skills by estimated gain to the
+    # genuine-fit score (importance-weighted, see prioritize_missing_skills()).
+    # Everything downstream -- the UI list, the report's top 10, the
+    # course/cert lookup, the agent's observation -- reads this order. The
+    # underlying get_ott_missing_skills_for_role() keeps its worst-covered-
+    # first order for the paper path and its golden tests.
+    state["missing_skills"] = prioritize_missing_skills(solution, missing_skills, genuine_skill_names)
     # The headline score: the raw readiness_score (still in ranked_roles[0])
     # with every non-genuine skill's credit removed -- see
     # genuine_fit_score_from_solution(). Read off the same plan as the two
     # lines above, so the count and the score can never disagree about which
     # skills are genuine.
-    state["genuine_fit_score"] = genuine_fit_score_from_solution(
-        solution, {match["skill"] for match in genuine_matches}
-    )
+    state["genuine_fit_score"] = genuine_fit_score_from_solution(solution, genuine_skill_names)
     return state
 
 
@@ -634,8 +643,9 @@ def fetch_jobs_and_courses_tool(state: PipelineState) -> PipelineState:
 
 # How many missing skills the report names: the same ten the Recommendation
 # page shows (frontend-react/app/recommendation/page.tsx, .slice(0, 10)).
-# state["missing_skills"] is sorted worst-covered first, so these are the ten
-# biggest gaps. Listing all of them (often 25+, including O*NET tools such as
+# state["missing_skills"] is sorted by learning priority (estimated gain to the
+# genuine-fit score, see prioritize_missing_skills()), so these are the ten
+# most valuable to close. Listing all of them (often 25+, including O*NET tools such as
 # video-editing software for web roles) made the report disagree with the
 # page it sits on.
 REPORT_MISSING_SKILLS_LIMIT = 10
@@ -663,8 +673,8 @@ def _build_synthesis_payload(state: PipelineState) -> dict:
         "top_recommended_role": top_role,
         "best_fit_percent": best_fit_percent,
         "genuine_match_count": state.get("genuine_match_count", 0),
-        # Plain skill names only, still worst-covered first
-        # (state["missing_skills"] is pre-sorted by get_ott_missing_skills_for_role).
+        # Plain skill names only, in learning-priority order
+        # (state["missing_skills"] is pre-sorted by prioritize_missing_skills()).
         # fulfillment_ratio is deliberately NOT handed to the LLM: it's an
         # internal embedding-transport coverage signal, and including it led to
         # reports verbalizing it as "kubernetes - fulfillment ratio 0.759" -- a
@@ -1274,7 +1284,7 @@ def _react_compute_readiness(state: PipelineState, db: Session, user: User) -> t
     return state, (
         f"{scope}, scored on {skill_count} skills ({sources}). "
         f"Coverage: {coverage}; genuine-match best fit={state['genuine_fit_score']:.2f}. "
-        f"Missing skills, worst-covered first: {missing_text}. "
+        f"Missing skills, highest learning priority first: {missing_text}. "
         f"{_github_status_note(state, db, user)}"
     )
 
