@@ -80,6 +80,22 @@ class PipelineState(TypedDict):
     # a separate return value) so it rides along on the same PipelineState
     # shape everything else already uses.
     react_trace: list[dict]
+    # ReAct path only. True once the agent's enrich_with_github tool has
+    # merged GitHub skills into this run's profile. In the agentic path GitHub
+    # is a decision the model makes after seeing resume-only coverage, not a
+    # step bundled into skill loading -- so this records whether it chose to.
+    # Always False for run_pipeline()/run_pipeline_cached(), which still merge
+    # GitHub unconditionally and never read this flag.
+    github_enriched: bool
+    # ReAct path only. The skill_names the current ranked_roles/missing_skills
+    # were computed from, so a later tool can tell when the profile changed
+    # (e.g. GitHub merged) after scoring and the results are stale.
+    _scored_skill_names: list[str]
+    # ReAct path only. False when run_pipeline_react() was called without an
+    # upload (resume_pdf_bytes=None) and works from the cached resume skills;
+    # tells reparse_resume/_ensure_skills_loaded not to hash or parse the
+    # empty placeholder bytes. True for every other path.
+    _resume_file_provided: bool
 
 
 def create_initial_state(resume_pdf_bytes: bytes, target_role: str | None = None) -> PipelineState:
@@ -104,4 +120,7 @@ def create_initial_state(resume_pdf_bytes: bytes, target_role: str | None = None
         report_source="",
         stage_errors={},
         react_trace=[],
+        github_enriched=False,
+        _scored_skill_names=[],
+        _resume_file_provided=True,
     )

@@ -135,6 +135,11 @@ if "recommendation_diff" not in st.session_state:
 if "recommendation_react_trace" not in st.session_state:
     st.session_state.recommendation_react_trace = None
 
+# Which orchestration produced the current recommendation: {"mode": "agent"
+# | "standard_fallback", "reason": str | None}, or None before any run.
+if "recommendation_orchestration" not in st.session_state:
+    st.session_state.recommendation_orchestration = None
+
 # Compact snapshot of the last pipeline run's GitHub-enrichment outcome
 # (which skills GitHub contributed, plus any swallowed-then-surfaced fetch
 # error), so the "Skills from GitHub" diagnostic section survives reruns
@@ -319,6 +324,7 @@ def clear_profile_session_data():
         "recommendation_result",
         "recommendation_diff",
         "recommendation_react_trace",
+        "recommendation_orchestration",
         "extracted_skills",
         "resume_bytes",
         "resume_filename",
@@ -1159,17 +1165,33 @@ def _github_enrichment_snapshot(payload, from_resync):
         "total_skills": len(extracted_skills),
         "error": stage_errors.get("enrich_with_github_skills"),
         "from_resync": bool(from_resync),
+        # Only the agentic endpoint sends github_enriched; False there means
+        # the agent decided not to merge GitHub this run (or had no username).
+        # Absent (None) on the standard path, which always merges GitHub.
+        "skipped_by_agent": payload.get("github_enriched") is False,
     }
 
 
 def _render_github_skills_section():
     """Secondary, expandable diagnostic: did GitHub enrichment actually
     contribute skills, and if not, why. Prefers the last pipeline run's
-    snapshot (immediate before/after feedback right after a Resync); falls
+    snapshot (immediate before/after feedback right after a run); falls
     back to /debug/cache-state for fetch-status / username-set / raw count
     when there's no fresh run this session or the contributed set is empty."""
     snapshot = st.session_state.get("github_enrichment")
     github_skill_names = list((snapshot or {}).get("skill_names") or [])
+
+    # Agentic run where the agent didn't merge GitHub: that's its decision,
+    # not a failed or empty sync, so don't fall through to the cache-state
+    # explanations below (they'd misdescribe it).
+    if snapshot and snapshot.get("skipped_by_agent") and not snapshot.get("error"):
+        with st.expander("Skills from GitHub (not used this run)", expanded=False):
+            st.info(
+                "In agentic mode the agent decided not to pull in GitHub skills for "
+                "this run (it judged your resume coverage sufficient, or no GitHub "
+                "username is set). See the agent trace for its reasoning."
+            )
+        return
 
     # Only spend a round trip when the snapshot alone can't tell the whole
     # story: no run yet this session, or a run that added nothing and didn't
@@ -1215,25 +1237,24 @@ def _render_github_skills_section():
         if error:
             st.warning(f"GitHub sync failed: {error}")
             st.caption(
-                "Resolve the cause (or wait out a rate limit), then click "
-                "'Resync GitHub & Regenerate'."
+                "Resolve the cause (or wait out a rate limit), then generate again "
+                "-- a failed sync is always retried."
             )
         elif fetch_status == "failed":
             st.warning(
-                "The last GitHub sync failed. Click 'Resync GitHub & "
-                "Regenerate' to retry — a failed sync is never cached, so it "
-                "re-attempts immediately."
+                "The last GitHub sync failed. A failed sync is never cached, so "
+                "it is retried on your next recommendation."
             )
         elif cache_state is not None and not fetched_username:
             st.info(
                 "No GitHub username has been synced. Add one on the Onboarding "
-                "page, then use 'Resync GitHub & Regenerate' to pull in skills "
-                "from your public repos."
+                "page, then generate a recommendation -- the agent will pull in "
+                "skills from your public repos if they're useful for your target role."
             )
         elif cache_state is not None and fetch_status is None:
             st.info(
-                "GitHub hasn't been synced for the current profile yet. Click "
-                "'Resync GitHub & Regenerate' to fetch it."
+                "GitHub hasn't been synced for the current profile yet. Generate a "
+                "recommendation -- the agent fetches it if it's useful for your target role."
             )
         elif raw_github_count and snapshot is not None:
             # snapshot present => merged github-sourced count is genuinely 0,
@@ -1260,34 +1281,24 @@ def _render_github_skills_section():
 
 def _run_recommendation_pipeline(
     target_role,
-    use_react_mode,
     has_resume_this_session,
     previous_recommendation,
-    force_github_refresh=False,
 ):
-    """Shared by the 'Generate Recommendation' and 'Resync GitHub & Regenerate'
-    buttons. force_github_refresh threads through to the backend's
-    run_pipeline_cached() -> needs_github_refetch(), bypassing the 24h GitHub
-    cache TTL; the resync path always uses the reliable non-agentic endpoint
-    (the ReAct route doesn't accept the flag). Returns the recommendation to
-    render (new one, the previous one on a transport/HTTP failure, or None
-    when the run produced no ranked roles)."""
-    data = {"target_role": target_role}
-    if force_github_refresh:
-        data["force_github_refresh"] = "true"
-
-    use_react = use_react_mode and not force_github_refresh
+    """Runs the agent (/agent/run-pipeline-react) -- the default and only
+    recommendation path. The backend falls back to the fixed pipeline on its
+    own if the agent's LLM is unavailable, and says so in `orchestration`.
+    GitHub re-syncing is the agent's job (check_github_freshness ->
+    refresh_github), which is why there is no manual 'Resync GitHub' button.
+    Returns the recommendation to render (new one, the previous one on a
+    transport/HTTP failure, or None when the run produced no ranked roles)."""
     request_kwargs = {
         "headers": get_auth_headers(),
-        "data": data,
+        "data": {"target_role": target_role},
         "spinner_text": (
-            "Running agentic orchestration (the LLM is deciding which steps to "
-            "run -- this can take a bit longer)..."
-            if use_react
-            else "Generating recommendation (first run may take a bit longer "
-            "while the embedding model loads)..."
+            "The agent is analysing your profile and deciding which steps to run "
+            "(first run may take a bit longer while the embedding model loads)..."
         ),
-        "timeout": 180 if use_react else 120,
+        "timeout": 300,
     }
     if has_resume_this_session:
         request_kwargs["files"] = {
@@ -1297,34 +1308,26 @@ def _run_recommendation_pipeline(
                 "application/pdf",
             )
         }
-    # else: omit "files" entirely -- the backend's run_pipeline_cached() takes
-    # its no-file branch and serves resume skills straight from cached
-    # UserMetadata (GitHub enrichment still runs regardless).
+    # else: omit "files" entirely -- the agent works from the resume skills
+    # cached on the backend from the last upload.
 
-    endpoint = "/agent/run-pipeline-react" if use_react else "/agent/run-pipeline-cached"
-    response = api_request("POST", endpoint, **request_kwargs)
+    response = api_request("POST", "/agent/run-pipeline-react", **request_kwargs)
 
     if response is None:
-        return previous_recommendation
-    if response.status_code == 503:
-        st.error(
-            get_error_message(
-                response,
-                "Agentic mode is unavailable (GROQ_API_KEY not configured on the backend).",
-            )
-        )
         return previous_recommendation
     if response.status_code != 200:
         st.error(get_error_message(response, "Could not generate recommendation"))
         return previous_recommendation
 
     payload = response.json()
+    st.session_state.recommendation_orchestration = {
+        "mode": payload.get("orchestration"),
+        "reason": payload.get("fallback_reason"),
+    }
     # Stash the GitHub-enrichment outcome before the ranked-roles early return
     # -- the "Skills from GitHub" section should report a failed/empty sync
     # even when no role could be ranked.
-    st.session_state.github_enrichment = _github_enrichment_snapshot(
-        payload, from_resync=force_github_refresh
-    )
+    st.session_state.github_enrichment = _github_enrichment_snapshot(payload, from_resync=False)
 
     if not payload.get("ranked_roles"):
         st.session_state.recommendation_result = None
@@ -1338,9 +1341,7 @@ def _run_recommendation_pipeline(
     st.session_state.recommendation_diff = _build_recommendation_diff(
         previous_recommendation, recommendation
     )
-    st.session_state.recommendation_react_trace = (
-        payload.get("react_trace") if use_react else None
-    )
+    st.session_state.recommendation_react_trace = payload.get("react_trace") or None
     return recommendation
 
 
@@ -1407,49 +1408,26 @@ def show_recommendation():
                 "Click 'Generate Recommendation' below to refresh it."
             )
 
-    # Step 11: opt-in agentic mode. run-pipeline-react requires a freshly
-    # attached file (unlike run-pipeline-cached, which can serve from cache
-    # with no file), so it's only offered when a resume is actually attached
-    # this session. Not the default -- run_pipeline_cached() has 9 steps of
-    # hardening behind it; the agentic path is a secondary, explicit choice.
-    use_react_mode = False
-    if has_resume_this_session:
-        use_react_mode = st.checkbox(
-            "Try the experimental agentic orchestration mode",
-            help=(
-                "An LLM (Groq) decides which pipeline step to run next -- cache "
-                "check, resume re-parse, scoring, job/resource lookup, report -- "
-                "instead of the fixed sequence the default mode always uses. "
-                "Slower (multiple LLM calls) and requires your resume file to "
-                "be attached. The default mode is the well-tested path; this is "
-                "here to demonstrate the agentic orchestration itself."
-            ),
-        )
+    # The agent is the default path (no opt-in checkbox) and decides on its
+    # own whether GitHub evidence is worth gathering and whether cached GitHub
+    # data needs a re-sync -- so there is no separate 'Resync GitHub' button.
+    generate_clicked = st.button(
+        "Generate Recommendation",
+        disabled=not is_catalog_role,
+        help=(
+            "An AI agent decides which steps to run for your profile: re-parsing "
+            "your resume if needed, scoring you against the role, whether your "
+            "GitHub is worth pulling in (and whether it needs a fresh sync), "
+            "and finding jobs and learning resources. Its reasoning is shown "
+            "in the trace below the results."
+        ),
+    )
 
-    generate_col, resync_col = st.columns([2, 1])
-    with generate_col:
-        generate_clicked = st.button(
-            "Generate Recommendation", disabled=not is_catalog_role
-        )
-    with resync_col:
-        resync_clicked = st.button(
-            "Resync GitHub & Regenerate",
-            disabled=not is_catalog_role,
-            help=(
-                "Bypass the 24-hour GitHub cache and re-fetch your public "
-                "repos, languages, and READMEs now, then regenerate. Use this "
-                "after adding or fixing your GitHub username, or if enrichment "
-                "returned nothing. Always runs the standard (non-agentic) path."
-            ),
-        )
-
-    if generate_clicked or resync_clicked:
+    if generate_clicked:
         recommendation = _run_recommendation_pipeline(
             target_role,
-            use_react_mode,
             has_resume_this_session,
             previous_recommendation=st.session_state.recommendation_result,
-            force_github_refresh=resync_clicked,
         )
 
     # Diagnostic/confidence signal, kept visually secondary to the skill-gap
@@ -1463,13 +1441,24 @@ def show_recommendation():
             st.divider()
             _render_recommendation_diff(diff)
 
+        orchestration = st.session_state.get("recommendation_orchestration") or {}
+        if orchestration.get("mode") == "standard_fallback":
+            st.info(
+                "The AI agent was unavailable for this run "
+                f"({orchestration.get('reason') or 'unknown reason'}), so the standard "
+                "fixed pipeline produced these results instead."
+            )
+
         react_trace = st.session_state.get("recommendation_react_trace")
         if react_trace:
             st.divider()
-            with st.expander("Agentic orchestration trace (steps the LLM chose)", expanded=False):
+            with st.expander("Agent trace (steps the agent chose, and why)", expanded=True):
                 for step in react_trace:
                     forced_tag = " _(forced by the safety cap)_" if step.get("forced") else ""
                     st.write(f"**{step['iteration']}. {step['tool_name']}**{forced_tag}")
+                    if step.get("reasoning"):
+                        why = " ".join(step["reasoning"].split())
+                        st.markdown(f"> _Why:_ {why}")
                     st.caption(step.get("result_summary", ""))
 
         recommendation["career_readiness_report"] = ""

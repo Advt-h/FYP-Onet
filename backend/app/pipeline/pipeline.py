@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import time
+from datetime import datetime, timezone
 from dataclasses import asdict
 from functools import wraps
 
@@ -20,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.ott.transport import genuine_fit_score_from_solution
 from app.pipeline.state import PipelineState, create_initial_state
 from app.models.models import User, UserProfile, UserSkill
-from app.services.github_client import GitHubFetchError, fetch_github_skill_text
+from app.services.github_client import GitHubFetchError, fetch_github_skill_text, fetch_recent_pushes
 from app.services.job_scraper import scrape_jobs
 from app.services.recommender import (
     build_role_transport_solution,
@@ -117,6 +118,14 @@ class NoCachedResumeError(Exception):
     """Raised by run_pipeline_cached() when no file is given and this user
     has no valid cached resume/skills yet to fall back on -- the API layer
     turns this into a 400 asking them to upload a resume first."""
+
+
+class AgentLLMUnavailableError(Exception):
+    """Raised by run_pipeline_react() when the Groq call that drives tool
+    selection fails before the agent has produced any readiness result --
+    there is nothing worth salvaging from the run, so run_pipeline_agentic()
+    falls back to the fixed run_pipeline_cached() sequence instead of forcing
+    a report on empty state."""
 
 
 class MissingGroqApiKeyError(Exception):
@@ -827,8 +836,17 @@ def run_pipeline_cached(
 # --- ReAct orchestration loop (additive, alongside run_pipeline()/
 # run_pipeline_cached() above -- neither is modified or replaced) ---
 #
-# The LLM (Groq) may only decide WHICH of the 5 tools below to call next and
-# in what order -- genuine ReAct-style reasoning over pipeline state. It can
+# The LLM (Groq) may only decide WHICH of the 8 tools below to call next and
+# in what order -- genuine ReAct-style reasoning over pipeline state. Its
+# outcome-changing decisions are about GitHub evidence. First, whether it is
+# worth gathering at all:
+# compute_readiness first scores resume (+ manual) skills only and reports
+# coverage, the missing skills, and what a GitHub fetch would cost; the model
+# then chooses whether to call enrich_with_github and re-score. When the
+# GitHub data is cached, it can also probe freshness cheaply
+# (check_github_freshness, one API call) and decide whether a full
+# refresh_github re-fetch is worth it -- the agentic replacement for the
+# manual 'Resync GitHub' button. It can
 # never influence skill matching, importance weights, OTT hyperparameters, or
 # anything inside the transport-plan computation. Every tool schema is
 # zero-parameter (no reg/tau/num_iters/target_role or any other field), and
@@ -843,35 +861,49 @@ REACT_MODEL = GROQ_MODEL
 
 REACT_SYSTEM_PROMPT = """You are the orchestration agent for an AI-based career growth pipeline.
 You do not parse resumes, extract skills, or compute role-readiness scores yourself -- \
-that work is done by existing, independently-tested tools. Your only job is to decide, \
-step by step, which tool to call next based on the results you've seen so far.
+that work is done by existing, independently-tested tools. Your job is to decide, step by \
+step, which tool to call next based on what the tools have returned so far.
 
 Available tools:
-- check_cache_status: read-only. Tells you whether this user's extracted skills and \
-role-ranking results are already cached and valid, or would be recomputed. Good first move.
-- reparse_resume: parses the uploaded resume PDF into an extracted skill list. The preferred \
-explicit step when skills aren't already available/cached, or when the resume has genuinely \
-changed -- prefer this over skipping straight to compute_readiness when in doubt.
-- compute_readiness: scores the user's current skills against the one target role fixed for \
-this session, using the system's fixed optimal-transport scoring engine (a readiness score, \
-missing skills, and genuinely-matched skills for that role) -- not a ranking across multiple \
-catalog roles. Takes no parameters -- the scoring algorithm and the target role are not \
-configurable by you. Loads skills itself from cache if reparse_resume wasn't called first, so \
-it is always safe to call, but reparse_resume is still the right explicit step when the resume \
-has actually changed.
-- fetch_market_data: fetches real job listings and matched learning resources (certifications/ \
-courses for the user's missing skills) for the current target role. Requires compute_readiness \
-to have produced a result first.
-- generate_report: produces the final career fit report from whatever data is currently \
-available. Calling this tool ends the run -- only call it once you have a role ranking \
-(and ideally job listings), or if repeated attempts with the other tools haven't produced \
-one and you should finish with whatever is available rather than looping indefinitely.
+- check_cache_status: read-only. Tells you whether this user's extracted resume skills are \
+already cached and valid, or whether the resume would be re-parsed.
+- reparse_resume: parses the uploaded resume PDF into an extracted skill list (resume + \
+manually-added skills; GitHub is NOT included). Use when skills aren't cached or the resume \
+has changed.
+- compute_readiness: scores the user's CURRENT skill profile against the target role with a \
+fixed optimal-transport engine. Reports how many required skills are genuinely matched, which \
+are missing, whether GitHub evidence is included, and what a GitHub fetch would cost. Loads \
+resume skills itself if needed, so it is always safe to call. Call it again after the skill \
+profile changes.
+- enrich_with_github: adds skills inferred from the user's public GitHub repos (repo names, \
+primary languages, READMEs). Uses cached GitHub data when it is valid (no API call); otherwise \
+fetches live (slower, uses rate-limit budget). Unavailable if the user has no GitHub username.
+- check_github_freshness: cheap (1 API call), read-only. When cached GitHub data exists, shows \
+which repos were pushed since it was fetched, with their language and description.
+- refresh_github: expensive full re-fetch of GitHub (1 + one API call per repo), bypassing the \
+cache, then merges it into the profile. Only worth it when check_github_freshness shows new \
+pushes that look relevant to the missing skills.
+- fetch_market_data: fetches job listings and learning resources for the user's missing \
+skills. Requires a compute_readiness result.
+- generate_report: writes the final report from the data available. Ends the run.
 
-A sensible sequence is: check the cache, reparse the resume if needed, compute readiness, \
-optionally fetch market data, then generate the report -- but you decide based on what each \
-tool actually returns, not this suggestion alone. You have a limited number of steps. Do not \
-call the same tool again without a new reason to -- if a tool reports failure, either try a \
-different next step or move on to generate_report rather than retrying it repeatedly."""
+The key decision is yours: after seeing resume-only readiness, decide whether GitHub evidence \
+is worth gathering. Weigh (1) how much of the role is already genuinely covered, (2) whether \
+the MISSING skills are the kind a code repository could plausibly evidence (programming \
+languages, frameworks, libraries, developer tools) or not (certifications, cloud/admin \
+platforms, soft skills, domain knowledge), and (3) the stated cost of fetching. If you enrich \
+and the profile changes, re-run compute_readiness before reporting.
+
+If GitHub data is cached and might be out of date, a second decision follows: a cheap \
+check_github_freshness tells you whether anything was pushed since the cache. Refresh only if \
+there are new pushes AND they look relevant to the missing skills (by repo name, language, or \
+description); otherwise the cached data is good enough. Do not refresh blindly.
+
+Before each tool call, state your reasoning in one or two sentences.
+
+You have a limited number of steps. Do not call a tool again without a new reason. If a tool \
+fails, choose a different next step or move on to generate_report rather than retrying it \
+repeatedly."""
 
 REACT_TOOLS = [
     {
@@ -879,9 +911,9 @@ REACT_TOOLS = [
         "function": {
             "name": "check_cache_status",
             "description": (
-                "Read-only. Check whether this user's extracted skills and OTT role-ranking "
-                "results are already cached and valid, or would be recomputed. Use this to "
-                "decide whether reparse_resume/compute_readiness are necessary."
+                "Read-only. Check whether this user's extracted resume skills are already "
+                "cached and valid, or whether the resume would be re-parsed. Use this to "
+                "decide whether reparse_resume is necessary."
             ),
             "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
         },
@@ -891,9 +923,9 @@ REACT_TOOLS = [
         "function": {
             "name": "reparse_resume",
             "description": (
-                "Parse the user's uploaded resume PDF into an extracted skill list. "
-                "The preferred explicit step when skills aren't already available/cached, "
-                "or when the resume has genuinely changed."
+                "Parse the user's uploaded resume PDF into an extracted skill list "
+                "(resume + manually-added skills; GitHub is not included). Use when skills "
+                "aren't already cached, or when the resume has genuinely changed."
             ),
             "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
         },
@@ -903,13 +935,55 @@ REACT_TOOLS = [
         "function": {
             "name": "compute_readiness",
             "description": (
-                "Score the user's current skills against the one target role fixed for this "
-                "session, using the system's fixed optimal-transport scoring engine -- a "
-                "readiness score, missing skills, and genuinely-matched skills for that role, "
-                "not a ranking across multiple catalog roles. Takes no parameters -- the "
+                "Score the user's CURRENT skill profile against the target role fixed for "
+                "this session, using the system's fixed optimal-transport scoring engine. "
+                "Reports genuine-match coverage, the missing skills, whether GitHub evidence "
+                "is included, and what a GitHub fetch would cost. Takes no parameters -- the "
                 "scoring algorithm and the target role are not configurable by you. Loads "
-                "skills itself from cache if reparse_resume wasn't called first, so it is "
-                "always safe to call."
+                "resume skills itself if needed, so it is always safe to call. Call it again "
+                "after the skill profile changes."
+            ),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "enrich_with_github",
+            "description": (
+                "Add skills inferred from the user's public GitHub repos (repo names, primary "
+                "languages, README text) to the skill profile. Worth it when the missing "
+                "skills are ones code could evidence (languages, frameworks, libraries, dev "
+                "tools); not worth it when coverage is already high or the gaps are "
+                "certifications, cloud/admin platforms, or soft skills. Costs time and GitHub "
+                "API budget unless cached data exists. If it adds skills, re-run "
+                "compute_readiness."
+            ),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_github_freshness",
+            "description": (
+                "Cheap, read-only (1 GitHub API call). When cached GitHub data exists, lists "
+                "the repos pushed since it was fetched, with language and a short description, "
+                "so you can judge whether a full refresh_github is worth its cost."
+            ),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "refresh_github",
+            "description": (
+                "Expensive: re-fetch the user's GitHub data from scratch (1 + one API call per "
+                "repo), bypassing the cache, and merge it into the skill profile in place of "
+                "any older GitHub data. Only worth it when check_github_freshness shows new "
+                "pushes that look relevant to the missing skills. If it adds skills, re-run "
+                "compute_readiness."
             ),
             "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
         },
@@ -978,6 +1052,13 @@ def _react_check_cache_status(state: PipelineState, db: Session, user: User) -> 
 
 
 def _react_reparse_resume(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    if not state["_resume_file_provided"]:
+        return state, (
+            "No resume file was uploaded in this request -- the cached skills from the user's "
+            "last upload are the current resume and are loaded automatically by "
+            "compute_readiness. There is nothing to re-parse."
+        )
+
     state = _extract_resume_into(state)
 
     parse_error = state["stage_errors"].get("parse_resume")
@@ -988,12 +1069,14 @@ def _react_reparse_resume(state: PipelineState, db: Session, user: User) -> tupl
     resume_hash = compute_resume_hash(state["resume_pdf_bytes"])
     _save_resume_extraction(db, user.id, resume_hash, state)
 
-    # After the resume-only save above -- merges in GitHub-derived and
-    # manually-added skills, same as run_pipeline_cached(). The manual-skills
-    # merge was missing here until Step 11 -- a skill added by hand never
-    # reached ReAct scoring at all before this fix.
-    state = enrich_with_github_skills_tool(state, db, user)
+    # After the resume-only save above -- merges in manually-added skills, same
+    # as run_pipeline_cached(). (The manual-skills merge was missing here until
+    # Step 11.) GitHub is deliberately NOT merged here: in the agentic path it
+    # is the model's decision, via the separate enrich_with_github tool. A
+    # fresh parse replaces extracted_skills, so any earlier GitHub merge in
+    # this run is gone too.
     state = enrich_with_manual_skills_tool(state, db, user)
+    state["github_enriched"] = False
 
     skill_names = state["user_profile"].get("skill_names", [])
     preview = ", ".join(skill_names[:15]) + ("..." if len(skill_names) > 15 else "")
@@ -1002,7 +1085,8 @@ def _react_reparse_resume(state: PipelineState, db: Session, user: User) -> tupl
 
 def _ensure_skills_loaded(state: PipelineState, db: Session, user: User) -> PipelineState:
     """Guarantees state["user_profile"]/["extracted_skills"] reflect this
-    user's current skills (resume + GitHub + manual) before scoring runs,
+    user's resume + manual skills before scoring runs (GitHub is added only
+    if the model calls enrich_with_github),
     regardless of which ReAct tool sequence the model chose. A no-op if
     skills are already populated (the model called reparse_resume first, the
     normal/suggested sequence).
@@ -1025,6 +1109,16 @@ def _ensure_skills_loaded(state: PipelineState, db: Session, user: User) -> Pipe
         return state
 
     metadata = get_or_create_metadata(db, user.id)
+    if not state["_resume_file_provided"]:
+        # No upload this request: serve the cached resume skills, already
+        # validated (present, current extractor version) by
+        # _require_cached_resume() before the loop started.
+        state["extracted_skills"] = metadata.extracted_skills or []
+        state["extracted_certifications"] = metadata.extracted_certifications or []
+        state["extracted_education"] = metadata.extracted_education or []
+        state["user_profile"] = _build_user_profile(state["extracted_skills"])
+        return enrich_with_manual_skills_tool(state, db, user)
+
     resume_hash = compute_resume_hash(state["resume_pdf_bytes"])
     if metadata.extracted_skills is not None and not needs_skill_reextraction(db, user.id, resume_hash):
         state["extracted_skills"] = metadata.extracted_skills or []
@@ -1036,9 +1130,97 @@ def _ensure_skills_loaded(state: PipelineState, db: Session, user: User) -> Pipe
         if not state["stage_errors"]:
             _save_resume_extraction(db, user.id, resume_hash, state)
 
-    state = enrich_with_github_skills_tool(state, db, user)
     state = enrich_with_manual_skills_tool(state, db, user)
     return state
+
+
+# How many missing-skill names compute_readiness shows the model. Enough for
+# it to judge what kind of gaps they are (languages vs. certifications etc.)
+# without flooding the context on a 25+-gap role.
+REACT_MISSING_SKILLS_SHOWN = 12
+
+
+def _github_username(db: Session, user: User) -> str | None:
+    profile = db.query(UserProfile).filter(UserProfile.user_id == user.id).first()
+    return profile.github_username if profile else None
+
+
+def _github_status_note(state: PipelineState, db: Session, user: User) -> str:
+    """The cost/availability side of the GitHub decision, as the model sees
+    it: is GitHub already in the profile, is it possible at all, and would
+    enriching be a free cache read or a live, rate-limited API call. Read-only
+    -- uses the same needs_github_refetch() check enrich_with_github_skills_tool
+    itself uses, so what the model is told matches what would happen."""
+    if state["github_enriched"]:
+        return "GitHub evidence: already merged into this profile."
+
+    username = _github_username(db, user)
+    if not username:
+        return (
+            "GitHub evidence: unavailable -- no GitHub username on this profile, "
+            "so enrich_with_github would do nothing."
+        )
+
+    metadata = get_or_create_metadata(db, user.id)
+    if not needs_github_refetch(db, user.id, username):
+        fetched_at = metadata.github_data_fetched_at
+        if fetched_at.tzinfo is None:
+            fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+        hours = (datetime.now(timezone.utc) - fetched_at).total_seconds() / 3600
+        return (
+            f"GitHub evidence: NOT included. Username {username!r} has cached GitHub data "
+            f"from ~{hours:.0f}h ago ({len(metadata.extracted_github_skills or [])} skills read) "
+            "-- enrich_with_github would be a cache read, no API call. If newer work may "
+            "matter, check_github_freshness (1 API call) shows whether anything was pushed "
+            "since the cache."
+        )
+
+    last_failed = (
+        " The previous fetch attempt for this user FAILED, so a live fetch may fail again."
+        if metadata.github_fetch_status == "failed"
+        else ""
+    )
+    return (
+        f"GitHub evidence: NOT included. Username {username!r} has no valid cached data "
+        "-- enriching would call the GitHub API live (slower, uses rate-limit budget)."
+        f"{last_failed}"
+    )
+
+
+def _score_current_profile(state: PipelineState) -> PipelineState:
+    """Scores whatever skill profile is in state right now and records which
+    skills that was, so a later tool can detect stale results.
+
+    Deliberately the UNCACHED stage: in the agentic path the same run can
+    score twice on different profiles (resume-only, then resume + GitHub).
+    The full-catalog ott_results cache (no-target-role case) is keyed on
+    skills_extracted_at, not on the skill set, so it would serve the
+    resume-only ranking back after a GitHub merge -- and persist a resume-only
+    ranking for run_pipeline_cached() to reuse later. With a target role set
+    (every Streamlit run) both stages are identical: _score_catalog_role(),
+    no cache involved. Same OTT_REG/OTT_TAU/OTT_NUM_ITERS defaults either way."""
+    state["stage_errors"].pop("analyze_gaps_and_rank_roles", None)
+    state = analyze_gaps_and_rank_roles_tool(state)
+    state["_scored_skill_names"] = list(state["user_profile"].get("skill_names", []))
+    return state
+
+
+def _rescore_if_stale(state: PipelineState) -> tuple[PipelineState, str]:
+    """Correctness guard, not a decision: if the model changed the skill
+    profile (e.g. enrich_with_github added skills) and then skipped straight
+    to fetch_market_data/generate_report without re-running
+    compute_readiness, re-score first so jobs, resources and the report never
+    describe a profile that no longer exists. Returns a note for the tool
+    result so the trace shows it happened."""
+    if not state["ranked_roles"]:
+        return state, ""
+    if state["_scored_skill_names"] == state["user_profile"].get("skill_names", []):
+        return state, ""
+    state = _score_current_profile(state)
+    return state, (
+        " (The skill profile had changed since the last compute_readiness, so readiness "
+        "was re-scored automatically first.)"
+    )
 
 
 def _react_compute_readiness(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
@@ -1052,7 +1234,7 @@ def _react_compute_readiness(state: PipelineState, db: Session, user: User) -> t
     if load_errors and not state["user_profile"].get("skill_names"):
         return state, f"compute_readiness failed: could not load skills -- {load_errors}"
 
-    state = _analyze_gaps_and_rank_roles_cached_tool(state, db, user)
+    state = _score_current_profile(state)
 
     stage_error = state["stage_errors"].get("analyze_gaps_and_rank_roles")
     if stage_error:
@@ -1063,41 +1245,231 @@ def _react_compute_readiness(state: PipelineState, db: Session, user: User) -> t
         return state, "No roles could be ranked -- no extracted skills available yet, or no matching roles."
 
     top = ranked_roles[0]
+    skill_count = len(state["user_profile"].get("skill_names", []))
+    sources = "resume + manual + GitHub" if state["github_enriched"] else "resume + manual only"
+    scope = (
+        f"Target role '{top['role']}'"
+        if state.get("target_role")
+        else f"Ranked {len(ranked_roles)} roles; top '{top['role']}'"
+    )
+
+    required = len(top.get("skill_gaps") or [])
+    genuine = state["genuine_match_count"]
+    coverage = (
+        f"{genuine}/{required} required skills genuinely matched ({genuine / required:.0%})"
+        if required
+        else f"{genuine} required skills genuinely matched"
+    )
+
+    # Names only -- per-skill fulfillment ratios stay out of the model's
+    # context, same rule as the synthesis payload (_build_synthesis_payload).
+    missing_names = [gap["skill"] for gap in state["missing_skills"]]
+    if missing_names:
+        missing_text = ", ".join(missing_names[:REACT_MISSING_SKILLS_SHOWN])
+        if len(missing_names) > REACT_MISSING_SKILLS_SHOWN:
+            missing_text += f", ... (+{len(missing_names) - REACT_MISSING_SKILLS_SHOWN} more)"
+    else:
+        missing_text = "none"
+
     return state, (
-        f"Ranked {len(ranked_roles)} roles. Top: '{top['role']}' "
-        f"(raw readiness_score={top['readiness_score']:.4f}, "
-        f"genuine-match best fit={state['genuine_fit_score']:.4f}). "
-        f"{state['genuine_match_count']} genuinely matched skills, "
-        f"{len(state['missing_skills'])} missing skills identified."
+        f"{scope}, scored on {skill_count} skills ({sources}). "
+        f"Coverage: {coverage}; genuine-match best fit={state['genuine_fit_score']:.2f}. "
+        f"Missing skills, worst-covered first: {missing_text}. "
+        f"{_github_status_note(state, db, user)}"
     )
 
 
+def _merge_github_into_profile(
+    state: PipelineState, db: Session, user: User, *, force: bool, tool_name: str
+) -> tuple[PipelineState, str]:
+    """Shared body of enrich_with_github (force=False: serve the 24h cache if
+    valid) and refresh_github (force=True: bypass it, the same
+    force_github_refresh path the 'Resync GitHub' button uses). Both reuse the
+    existing enrich_with_github_skills_tool() unchanged -- same TTL cache, same
+    failed-fetch bookkeeping, same _merge_skill_sources() merge. What's new is
+    only that the model decides whether, and how freshly, it runs. Reports
+    which skill NAMES were new so the model can judge whether to re-score."""
+    username = _github_username(db, user)
+    if not username:
+        return state, (
+            "No GitHub username on this user's profile -- nothing to fetch. "
+            "The resume-based results stand."
+        )
+
+    before = set(state["user_profile"].get("skill_names", []))
+
+    if state["github_enriched"]:
+        # A refresh after an earlier (cached) merge this run: rebuild the
+        # resume + manual base first, so the profile ends up as base + FRESH
+        # GitHub rather than base + stale GitHub + fresh GitHub.
+        state["extracted_skills"] = []
+        state["user_profile"] = {}
+        state["github_enriched"] = False
+        state = _ensure_skills_loaded(state, db, user)
+
+    state["stage_errors"].pop("enrich_with_github_skills", None)
+    state = enrich_with_github_skills_tool(state, db, user, force_github_refresh=force)
+
+    error = state["stage_errors"].get("enrich_with_github_skills")
+    if error:
+        return state, (
+            f"{tool_name} failed: {error}. GitHub evidence not merged; "
+            "the resume-based results stand."
+        )
+
+    state["github_enriched"] = True
+    source = "freshly re-fetched" if force else "merged"
+    added = sorted(set(state["user_profile"].get("skill_names", [])) - before)
+    if not added:
+        return state, (
+            f"GitHub ({username!r}) {source}, but it added no skills beyond the previous profile. "
+            "The current readiness results remain valid."
+        )
+
+    preview = ", ".join(added[:15]) + ("..." if len(added) > 15 else "")
+    return state, (
+        f"GitHub ({username!r}) {source}: {len(added)} new skill(s): {preview}. The skill "
+        "profile changed, so the current readiness results are stale -- re-run compute_readiness."
+    )
+
+
+def _react_enrich_with_github(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    """The agent's first GitHub choice: whether GitHub evidence is worth
+    adding at all, after seeing resume-only coverage. Serves the 24h cache
+    when it's valid (the cost the model was told in _github_status_note)."""
+    state = _ensure_skills_loaded(state, db, user)
+    if state["github_enriched"]:
+        return state, (
+            "GitHub skills are already merged into this run's profile. "
+            "Use refresh_github only if check_github_freshness shows newer pushes."
+        )
+    return _merge_github_into_profile(state, db, user, force=False, tool_name="enrich_with_github")
+
+
+# How many recently-pushed repos check_github_freshness asks GitHub for --
+# one request either way; enough to see whether recent work is relevant.
+GITHUB_FRESHNESS_PROBE_SIZE = 5
+# Cap on a repo description shown to the model -- context for relevance,
+# not a channel for arbitrary user-written text.
+GITHUB_DESCRIPTION_MAX_CHARS = 80
+
+
+def _hours_ago(moment: datetime) -> float:
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - moment).total_seconds() / 3600
+
+
+def _react_check_github_freshness(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    """The agent's cheap look before an expensive re-fetch -- this is what
+    replaces the manual 'Resync GitHub' button in agentic mode. ONE GitHub
+    request (fetch_recent_pushes) vs. a full fetch's 1 + one README call per
+    repo. Compares each repo's last push with when the cached GitHub data was
+    fetched, and reports which repos changed since -- with language and a
+    short description, so the model can judge whether that new work is
+    relevant to the missing skills before paying for refresh_github.
+    Read-only: changes no state."""
+    username = _github_username(db, user)
+    if not username:
+        return state, "No GitHub username on this user's profile -- nothing to check."
+
+    metadata = get_or_create_metadata(db, user.id)
+    has_valid_cache = not needs_github_refetch(db, user.id, username)
+    if not has_valid_cache:
+        return state, (
+            "There is no valid cached GitHub data for this user (never fetched, username changed, "
+            "expired, or last fetch failed), so enrich_with_github would already fetch live -- "
+            "a freshness check adds nothing."
+        )
+
+    try:
+        recent = fetch_recent_pushes(username, limit=GITHUB_FRESHNESS_PROBE_SIZE)
+    except GitHubFetchError as exc:
+        return state, (
+            f"check_github_freshness failed ({exc.kind}): {exc}. Freshness unknown; the cached "
+            "GitHub data is still usable via enrich_with_github."
+        )
+
+    cache_hours = _hours_ago(metadata.github_data_fetched_at)
+    fetched_at = metadata.github_data_fetched_at
+    if fetched_at.tzinfo is None:
+        fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+
+    changed = []
+    for repo in recent:
+        if not repo.get("pushed_at"):
+            continue
+        pushed_at = datetime.fromisoformat(repo["pushed_at"].replace("Z", "+00:00"))
+        if pushed_at > fetched_at:
+            description = (repo.get("description") or "").strip()
+            if len(description) > GITHUB_DESCRIPTION_MAX_CHARS:
+                description = description[:GITHUB_DESCRIPTION_MAX_CHARS].rstrip() + "..."
+            detail = ", ".join(
+                part for part in (
+                    f"pushed ~{_hours_ago(pushed_at):.0f}h ago",
+                    repo.get("language") or "",
+                    f'"{description}"' if description else "",
+                ) if part
+            )
+            changed.append(f"'{repo['name']}' ({detail})")
+
+    if not changed:
+        return state, (
+            f"Cached GitHub data for {username!r} is ~{cache_hours:.0f}h old and no repo has been "
+            "pushed since -- the cache is current. A refresh would cost a full re-fetch for "
+            "nothing new; enrich_with_github (cache read) is enough."
+        )
+
+    return state, (
+        f"Cached GitHub data for {username!r} is ~{cache_hours:.0f}h old. {len(changed)} repo(s) "
+        f"pushed since then: {'; '.join(changed)}. refresh_github would re-fetch everything "
+        "(1 + one call per repo) to pick this up."
+    )
+
+
+def _react_refresh_github(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    """Full re-fetch bypassing the 24h cache -- the agentic counterpart to the
+    'Resync GitHub & Regenerate' button. Worth it only when
+    check_github_freshness found relevant new pushes; the model decides."""
+    state = _ensure_skills_loaded(state, db, user)
+    return _merge_github_into_profile(state, db, user, force=True, tool_name="refresh_github")
+
+
 def _react_fetch_market_data(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    state, rescore_note = _rescore_if_stale(state)
     state = fetch_jobs_and_courses_tool(state)
 
     stage_error = state["stage_errors"].get("fetch_jobs_and_courses")
     if stage_error:
-        return state, f"fetch_market_data failed: {stage_error}"
+        return state, f"fetch_market_data failed: {stage_error}{rescore_note}"
 
     top_role = state["ranked_roles"][0]["role"] if state["ranked_roles"] else None
-    return state, f"Found {len(state['recommended_jobs'])} job listing(s) for '{top_role}'." if top_role \
-        else "No top-ranked role available yet -- nothing to search job listings for."
+    if not top_role:
+        return state, "No top-ranked role available yet -- nothing to search job listings for."
+    return state, f"Found {len(state['recommended_jobs'])} job listing(s) for '{top_role}'.{rescore_note}"
 
 
 def _react_generate_report(state: PipelineState, db: Session, user: User) -> tuple[PipelineState, str]:
+    state, rescore_note = _rescore_if_stale(state)
     state = synthesize_report(state)
 
     stage_error = state["stage_errors"].get("synthesize_report")
     if stage_error:
-        return state, f"generate_report failed: {stage_error}"
+        return state, f"generate_report failed: {stage_error}{rescore_note}"
 
-    return state, f"Report generated via '{state['report_source']}' ({len(state['final_report'])} chars)."
+    return state, (
+        f"Report generated via '{state['report_source']}' "
+        f"({len(state['final_report'])} chars).{rescore_note}"
+    )
 
 
 _REACT_TOOL_HANDLERS = {
     "check_cache_status": _react_check_cache_status,
     "reparse_resume": _react_reparse_resume,
     "compute_readiness": _react_compute_readiness,
+    "enrich_with_github": _react_enrich_with_github,
+    "check_github_freshness": _react_check_github_freshness,
+    "refresh_github": _react_refresh_github,
     "fetch_market_data": _react_fetch_market_data,
     "generate_report": _react_generate_report,
 }
@@ -1125,27 +1497,51 @@ def _dispatch_react_tool(tool_name: str, state: PipelineState, db: Session, user
         return state, f"error: tool '{tool_name}' failed -- {error_message}"
 
 
+# Cap on the per-step reasoning text kept in react_trace -- enough for the UI
+# to show why a step was chosen, not a full chain of thought.
+REACT_REASONING_MAX_CHARS = 600
+
+
+def _assistant_reasoning(assistant_message: dict) -> str:
+    """The model's stated reason for its tool call, for the trace/UI. The
+    system prompt asks for a one-or-two-sentence rationale in `content`;
+    gpt-oss on Groq may instead (or also) return its reasoning in a separate
+    `reasoning` field, used as the fallback. Empty string if neither."""
+    text = (assistant_message.get("content") or assistant_message.get("reasoning") or "").strip()
+    if len(text) > REACT_REASONING_MAX_CHARS:
+        text = text[:REACT_REASONING_MAX_CHARS].rstrip() + "..."
+    return text
+
+
 def run_pipeline_react(
     db: Session,
     user: User,
-    resume_pdf_bytes: bytes,
+    resume_pdf_bytes: bytes | None,
     target_role: str | None = None,
-    max_iterations: int = 8,
+    max_iterations: int = 12,
 ) -> PipelineState:
     """ReAct-style variant of run_pipeline_cached(): Groq decides which of
-    the 5 tools above to call next, based on tool results fed back into the
+    the 8 tools above to call next, based on tool results fed back into the
     conversation, instead of the hardcoded stage order. See the module
     comment above REACT_MODEL for the OTT-opacity guarantee this preserves.
 
     Terminates when generate_report is called successfully, or after
-    max_iterations tool calls (default 8) -- whichever comes first. If the
+    max_iterations tool calls (default 12 -- the longest sensible path, cache
+    check -> reparse -> score -> check_github_freshness -> refresh_github ->
+    re-score -> market data -> report, is 8) -- whichever comes first. If the
     cap is hit without a report, generate_report is force-called once on
     whatever partial state exists, so this function always returns a
     final_report (possibly a degraded one), never an empty-handed result.
 
+    resume_pdf_bytes=None means no upload this request: the agent works from
+    the user's cached resume skills (same contract as run_pipeline_cached()),
+    and reparse_resume reports there is nothing to re-parse.
+
     Raises MissingGroqApiKeyError immediately, before any tool runs, if
-    GROQ_API_KEY isn't set -- there's no fallback provider for the loop's
-    own tool-selection reasoning."""
+    GROQ_API_KEY isn't set; NoCachedResumeError if no file is given and
+    nothing valid is cached; and AgentLLMUnavailableError if the Groq call
+    fails before any readiness result exists. run_pipeline_agentic() turns
+    all but the second into a fallback to the fixed pipeline."""
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         raise MissingGroqApiKeyError(
@@ -1153,7 +1549,11 @@ def run_pipeline_react(
             "reasoning and has no fallback provider for that decision-making role."
         )
 
-    state = create_initial_state(resume_pdf_bytes, target_role)
+    if resume_pdf_bytes is None:
+        _require_cached_resume(db, user)
+
+    state = create_initial_state(resume_pdf_bytes or b"", target_role)
+    state["_resume_file_provided"] = resume_pdf_bytes is not None
     messages: list[dict] = [{"role": "system", "content": REACT_SYSTEM_PROMPT}]
     report_generated = False
 
@@ -1164,6 +1564,8 @@ def run_pipeline_react(
             error_message = f"{type(exc).__name__}: {exc}"
             state["stage_errors"]["react:groq_call"] = error_message
             logger.info("stage=react_loop status=groq_call_failed iteration=%d error=%s", iteration, error_message)
+            if not state["ranked_roles"]:
+                raise AgentLLMUnavailableError(error_message) from exc
             break
 
         messages.append(assistant_message)
@@ -1192,6 +1594,7 @@ def run_pipeline_react(
             "iteration": iteration,
             "tool_name": tool_name,
             "args": raw_arguments,
+            "reasoning": _assistant_reasoning(assistant_message),
             "result_summary": result_summary,
         })
 
@@ -1217,3 +1620,47 @@ def run_pipeline_react(
         })
 
     return state
+
+
+def _require_cached_resume(db: Session, user: User) -> None:
+    """Same no-file preconditions as run_pipeline_cached(): cached skills and
+    a resume hash must exist, from the current extractor version."""
+    metadata = get_or_create_metadata(db, user.id)
+    if metadata.extracted_skills is None or metadata.resume_hash is None:
+        raise NoCachedResumeError(
+            f"No cached resume/skills for user_id={user.id}; a file must be uploaded"
+        )
+    if metadata.extractor_version != EXTRACTOR_VERSION:
+        raise NoCachedResumeError(
+            f"Cached skills for user_id={user.id} came from extractor version "
+            f"{metadata.extractor_version}, current is {EXTRACTOR_VERSION}; re-upload needed"
+        )
+
+
+def run_pipeline_agentic(
+    db: Session,
+    user: User,
+    resume_pdf_bytes: bytes | None,
+    target_role: str | None = None,
+) -> tuple[PipelineState, dict]:
+    """The default recommendation path: the ReAct agent, with an automatic
+    fallback to the fixed run_pipeline_cached() sequence when the agent's LLM
+    can't run at all (no GROQ_API_KEY, or Groq failing before any result).
+    Returns (state, orchestration) where orchestration is
+    {"mode": "agent" | "standard_fallback", "reason": str | None} so the UI
+    can say which one produced the result.
+
+    NoCachedResumeError propagates from either path unchanged -- that's a
+    user problem (upload a resume), not an agent outage."""
+    try:
+        state = run_pipeline_react(db, user, resume_pdf_bytes, target_role)
+        return state, {"mode": "agent", "reason": None}
+    except (MissingGroqApiKeyError, AgentLLMUnavailableError) as exc:
+        reason = (
+            "GROQ_API_KEY is not configured"
+            if isinstance(exc, MissingGroqApiKeyError)
+            else f"the agent's LLM call failed ({exc})"
+        )
+        logger.info("stage=agentic status=fallback_to_standard reason=%s", reason)
+        state = run_pipeline_cached(db, user, resume_pdf_bytes, target_role)
+        return state, {"mode": "standard_fallback", "reason": reason}

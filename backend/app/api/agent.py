@@ -3,11 +3,10 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.pipeline.pipeline import (
-    MissingGroqApiKeyError,
     NoCachedResumeError,
     run_pipeline,
+    run_pipeline_agentic,
     run_pipeline_cached,
-    run_pipeline_react,
 )
 from app.pipeline.state import PipelineState
 from app.core.rate_limit import limit_pipeline_runs
@@ -28,7 +27,7 @@ router = APIRouter(prefix="/agent", tags=["agent"], dependencies=[Depends(limit_
 # calls to GitHub, LinkedIn, Ollama and Groq. Calling one directly from an
 # `async def` handler runs it ON the event loop, which stalls every other
 # request in the process for the whole run -- /health included, and the ReAct
-# route can hold the loop for ~160s (8 Groq turns x 20s timeout).
+# route can hold the loop for minutes (up to 12 Groq turns x 20s timeout).
 #
 # The handlers stay `async def` so the upload body can still be awaited, and
 # the blocking call is handed to run_in_threadpool() -- the same worker pool
@@ -109,32 +108,46 @@ async def run_agent_pipeline_cached(
 
 @router.post("/run-pipeline-react")
 async def run_agent_pipeline_react(
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
     target_role: str | None = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """ReAct-style variant of /run-pipeline-cached: Groq decides which
-    pipeline stage to call next (and whether to skip one), instead of the
-    hardcoded stage order the other two endpoints use. Separate route, not a
-    replacement -- /run-pipeline and /run-pipeline-cached are unchanged and
-    remain the reliable fallback if this path misbehaves."""
-    pdf_content = await read_pdf_upload(file)
+    """The default recommendation route: the ReAct agent decides which
+    pipeline stage to call next (including whether GitHub evidence is worth
+    gathering, and whether cached GitHub data needs a re-sync).
+
+    The file is optional, same as /run-pipeline-cached -- without one the
+    agent works from the user's cached resume skills. If the agent's LLM
+    can't run (no GROQ_API_KEY, or Groq failing before any result),
+    run_pipeline_agentic() falls back to the fixed run_pipeline_cached()
+    sequence; `orchestration` in the response says which one ran."""
+    pdf_content: bytes | None = None
+    if file is not None:
+        pdf_content = await read_pdf_upload(file)
 
     try:
-        state = await run_in_threadpool(
-            run_pipeline_react,
+        state, orchestration = await run_in_threadpool(
+            run_pipeline_agentic,
             db,
             current_user,
             pdf_content,
             target_role or None,
         )
-    except MissingGroqApiKeyError as exc:
+    except NoCachedResumeError:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please upload your resume on the Onboarding page first (after an update, it may need uploading again).",
         )
 
     response = _to_response(state)
+    response["orchestration"] = orchestration["mode"]
+    response["fallback_reason"] = orchestration["reason"]
     response["react_trace"] = state["react_trace"]
+    # Whether the agent chose to merge GitHub evidence this run -- lets the UI
+    # say "the agent skipped GitHub" instead of implying a failed/empty sync.
+    # None on the fallback path, which merges GitHub unconditionally.
+    response["github_enriched"] = (
+        state["github_enriched"] if orchestration["mode"] == "agent" else None
+    )
     return response
