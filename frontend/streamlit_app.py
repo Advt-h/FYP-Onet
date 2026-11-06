@@ -751,8 +751,11 @@ def show_onboarding():
                 "coverage expands to include it."
             )
 
-    st.divider()
-    _render_cache_debug_section()
+    # Cache debug panel: developer-only. Off unless SHOW_CACHE_DEBUG=true is set
+    # in .streamlit/secrets.toml or the environment, so the deployed app hides it.
+    if _setting("SHOW_CACHE_DEBUG", "false").strip().lower() == "true":
+        st.divider()
+        _render_cache_debug_section()
 
 
 def _render_cache_debug_section():
@@ -910,13 +913,13 @@ def display_recommendation(recommendation):
                 "to generate a best-fit score or skill-gap breakdown."
             )
         else:
-            st.subheader("Best Fit Rank" if is_ott else "Match Score")
+            st.subheader("Best Fit Score" if is_ott else "Match Score")
             if match_score is None:
                 st.write("Not available")
             else:
                 st.progress(match_score / 100)
                 st.metric(
-                    label="Best Fit Rank" if is_ott else "Match Score",
+                    label="Best Fit Score" if is_ott else "Match Score",
                     value=f"{match_score:.3f}%",
                 )
                 if is_ott:
